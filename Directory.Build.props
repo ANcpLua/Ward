@@ -4,7 +4,7 @@
   <PropertyGroup>
     <!-- A local build is X.Y.Z-local. The release is the tag: publish.yml passes -p:Version from it
          (CLAUDE.md, "Release"), so a local pack never carries a published version. -->
-    <VersionPrefix>0.1.0</VersionPrefix>
+    <VersionPrefix>0.1.1</VersionPrefix>
     <VersionSuffix>local</VersionSuffix>
     <Authors>Alexander Nachtmann</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

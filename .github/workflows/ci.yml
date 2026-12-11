@@ -1,7 +1,7 @@
 name: ci
 
-# Every push to main and every pull request: the Release build (warnings are errors) and the check that
-# the files `ward gen` writes match the catalog. Publishing is publish.yml's, on a tag.
+# Every push to main and every pull request: the Release build (warnings are errors), the check that
+# the files `ward gen` writes match the catalog, and the tests. Publishing is publish.yml's, on a tag.
 
 on:
   push:
@@ -32,3 +32,5 @@ jobs:
       - run: dotnet build Ward.slnx -c Release -p:TreatWarningsAsErrors=true
       - name: Generated files match the catalog
         run: dotnet run --project src/Ward.Cli -c Release --no-build -- gen --check
+      - name: Tests
+        run: dotnet test --solution Ward.slnx -c Release --no-build

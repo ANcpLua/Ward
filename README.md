@@ -20,7 +20,7 @@ Both packages are on nuget.org. In a repository, the analyzers go in as a packag
 command as a local tool, so every agent there runs the same version as `dotnet ward`:
 
 ```xml
-<PackageReference Include="ANcpLua.Ward" Version="0.1.0" PrivateAssets="all" />
+<PackageReference Include="ANcpLua.Ward" Version="0.1.1" PrivateAssets="all" />
 ```
 
 ```sh
@@ -36,16 +36,23 @@ ward brief                  before writing C#: every rule as one do/don't line
 ward rules                  ID, severity, title, the AL ID it replaces
 ward explain WD2002         one rule: what it catches, why, bad and good code, the fix steps
 dotnet build | ward why     each Ward finding grouped by rule, with its fix once
+ward why "<build line>"     the same for lines passed as arguments (stdin is not read then)
 ward check [solution]       rebuild (Debug, no incremental skip) and the same report
                             (`why` and `check` take --skip-tests)
 ```
 
 `ward explain` also takes the old IDs (`ward explain AL1305`). `ward why` and `ward check` exit 1 when
 the build has Ward findings, so a script can gate on them; `check` exits 3 or 4 when the build itself
-failed (without or with Ward findings) and names the projects with errors. `check` also says how many
-projects and files Ward ran on, so a clean result is not mistaken for a project without the package.
+failed (without or with Ward findings) and names the projects with errors. `check` exits 0 only when
+Ward ran and found nothing: it says how many projects and files Ward ran on, and exits 5 when the build
+succeeded but no project ran Ward (none references `ANcpLua.Ward`).
 An incremental build prints no warnings for a project that is up to date, so `dotnet build | ward why` after an unchanged build reads as clean;
 `ward check` rebuilds everything for that reason.
+
+`--skip-tests` drops the findings of test projects: a project whose file uses `MSTest.Sdk`, sets
+`IsTestProject` or `IsTestingPlatformApplication` to `true`, or references a test framework package
+(MSTest, xUnit, NUnit, TUnit, Microsoft.NET.Test.Sdk). Ward reads the project from the `[...csproj]` at
+the end of each build line; a test framework that a `Directory.Build.props` adds is not seen.
 
 ## Rules
 

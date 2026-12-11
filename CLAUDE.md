@@ -10,6 +10,7 @@ people who use it; this file is for agents who change it.
 src/Ward.Cli/Catalog.cs            every rule's text: ID, old AL ID, title, message, what it catches,
                                    why it matters for agents, bad and good code, fix steps, what it leaves alone
 src/Ward.Cli/Program.cs, Text.cs   the commands: brief, rules, explain, why, check, gen, new, version
+src/Ward.Cli/TestProjects.cs       `--skip-tests`: test-ness of the project a build line names, from its project file
 src/Ward.Cli/Generator.cs          `ward gen`: writes the files below from the catalog
 src/Ward.Cli/Scaffold.cs           `ward new`: catalog entry with the next free ID + analyzer skeleton
 src/Ward.Analyzers/Rules/          one analyzer per rule, `WD####NameAnalyzer.cs`; finds the code, nothing else
@@ -18,6 +19,7 @@ src/Ward.Analyzers/WardProbeAnalyzer.cs  WD0000, not a rule: "Ward ran on X (N f
 src/Ward.Analyzers/buildTransitive/   makes the WardCheck property visible to the analyzers
 docs/rules.md, docs/rules/WD####.md   generated: index with the AL mapping, one page per rule
 docs/ward.editorconfig             generated: every rule at its default severity, with its fix line
+tests/Ward.Tests/                  MSTest on Microsoft.Testing.Platform: rules compiled in memory, `ward` as a child process
 ```
 
 The catalog is the one place a rule's words live, so the build message, the rule page and
@@ -31,7 +33,8 @@ after it (seen in a build on 2026-12-11), so an agent reading a build line finds
 
 `ward check` passes `-p:WardCheck=true`, and the probe reports WD0000 once per project, so a clean
 check says how many projects and files Ward saw. The second feedback agent (2026-12-11) had to plant a
-violation to tell "no findings" from "analyzer not loaded".
+violation to tell "no findings" from "analyzer not loaded". Since 0.1.1 a successful build without a
+WD0000 line exits 5, because a script that reads only the exit code took 0.1.0's exit 0 for clean.
 
 RS2008 (release tracking) does not look at `Descriptors.g.cs`, which is marked auto-generated, so the
 project has no AnalyzerReleases files; the catalog and the GitHub release notes are the release record.
@@ -49,8 +52,11 @@ use ANcpLua.Roslyn.Utilities, so the package ships one DLL.
    code does not show. A rule whose fix needs that intent stays out: ANcpLua.Analyzers 3.2 measured
    such rules as noise (commit d7b58e2 there, 2026-12-11).
 3. `dotnet run --project src/Ward.Cli -- gen`, then write the analyzer against `Descriptors.WD####`.
-4. Build, and try the rule on real code: a scratch copy of a repository that references the package
-   (see "Feedback instead of tests").
+4. Add the rule's plainest case to `s_truePositives` in `tests/Ward.Tests/RuleRegistrationTests.cs`
+   (`EachRuleReportsItsTruePositive` fails for a catalog rule without one), and a test for each kind
+   of code the rule's `Silent` text leaves alone.
+5. Build, and try the rule on real code: a scratch copy of a repository that references the package
+   (see "Agent feedback").
 
 To drop a rule, delete its catalog entry and analyzer, run `gen`, and name in the commit message the
 last commit that has it. Rules are self-contained, so one comes back from git whole. Alexander's
@@ -60,17 +66,38 @@ standing rule since 2026-12-11: a rule that isn't meaningful, cohesive or useful
 
 ```bash
 heavy dotnet build Ward.slnx -c Release          # warnings are errors in Release (ANcpLua.NET.Sdk)
-dotnet artifacts/bin/Ward.Cli/release/ward.dll gen --check   # exit 1 when a generated file drifted
+dotnet artifacts/bin/Ward.Cli/release/ward.dll gen --check   # exit 1 on drift, or an analyzer file without a catalog entry
+heavy dotnet test --solution Ward.slnx -c Release --no-build
 ```
 
-The build uses ANcpLua.NET.Sdk 6.0.1 (`global.json`, named once in `Directory.Build.props`) and .NET
-SDK 11.0.101. `heavy` (~/.local/bin) runs one heavy step at a time on this Mac; exit 75 means retry.
+The build uses ANcpLua.NET.Sdk 6.0.1 and MSTest.Sdk 4.5.3 (`global.json`; ANcpLua.NET.Sdk is named
+once in `Directory.Build.props`) and .NET SDK 11.0.101. `heavy` (~/.local/bin) runs one heavy step at a
+time on this Mac; exit 75 means retry. `ci.yml` runs the same three steps, and `publish.yml` runs them
+before it packs.
 
-## Feedback instead of tests
+## Tests
 
-There is no test project, by Alexander's choice on 2026-12-11: a rule is judged by agents that build
-real code with it. Copy a project to a scratch folder outside `~/RiderProjects`, reference the packed
-prerelease from a local source, and run an agent on the Anthropic API key:
+`tests/Ward.Tests` came in 0.1.1, after a debunk of 0.1.0 on 2026-12-11 found what neither the build nor
+`gen --check` shows: WD2001's and WD2003's fixes did not compile in some places they were reported
+(CS0738, CS1996), `ward why "<line>"` waited on an open stdin, `ward check` exited 0 when Ward never ran,
+and an emptied or unregistered analyzer passed the gate. The suite (96 tests on 2026-12-11, about 2 s):
+
+- Rules: `Compiler` compiles a case against the test host's .NET runtime, fails the test when the case
+  itself does not compile, and runs every `[DiagnosticAnalyzer]` type in Ward.Analyzers.dll. For a rule
+  with a mechanical fix (WD2001, WD2003) a test applies the fix to every finding and compiles the result.
+- Registration: the DLL's analyzers support exactly the catalog's IDs plus WD0000, each through the class
+  named `{Id}{Name}Analyzer`, and each rule reports its true positive, so an emptied rule fails.
+- CLI: `ward` from the test output as a child process (`WardCli`). The `check` tests build a scratch
+  project with `dotnet build`, which takes about a second each.
+
+Each test that came with a 0.1.1 fix was checked by reverting that fix in a scratch copy and seeing the
+test fail (the 0.1.1 commit message lists them).
+
+## Agent feedback
+
+The tests hold what a rule must and must not report; whether a finding helps an agent is judged by agents
+that build real code with it. Copy a project to a scratch folder outside `~/RiderProjects`, reference the
+packed prerelease from a local source, and run an agent on the Anthropic API key:
 
 ```bash
 VITALS_ANTHROPIC_KEY=anthropic-ref-optimize claude-opus --effort medium "<prompt>"

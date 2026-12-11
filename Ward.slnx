@@ -3,4 +3,7 @@
     <Project Path="src/Ward.Analyzers/Ward.Analyzers.csproj" />
     <Project Path="src/Ward.Cli/Ward.Cli.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Ward.Tests/Ward.Tests.csproj" />
+  </Folder>
 </Solution>

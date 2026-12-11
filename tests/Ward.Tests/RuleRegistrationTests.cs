@@ -1,0 +1,120 @@
+using Ward.Cli;
+
+namespace Ward.Tests;
+
+/// <summary>
+/// The analyzer DLL holds exactly the catalog's rules, and each rule reports its plainest case. A rule
+/// whose body was removed, or an analyzer added past the catalog, passed the build and `ward gen --check`
+/// until 0.1.0 (the 2026-12-11 debunk).
+/// </summary>
+[TestClass]
+public sealed class RuleRegistrationTests(TestContext testContext) {
+    private const string AspNetCoreStubs = """
+        namespace Microsoft.AspNetCore.Http { public static class Results { public static object BadRequest(object? error) => error!; } }
+        namespace Microsoft.AspNetCore.Mvc { public abstract class ControllerBase { } }
+        """;
+
+    private static readonly Dictionary<string, string> s_truePositives = new(StringComparer.Ordinal) {
+        ["WD1001"] = """
+            using System;
+            public static class Parser {
+                public static int Parse(string text) { try { return int.Parse(text); } catch (Exception) { return 0; } }
+            }
+            """,
+        ["WD1002"] = """
+            using System;
+            public static class Orders { public static void Submit(int lines) { if (lines == 0) throw new InvalidOperationException(); } }
+            """,
+        ["WD1003"] = """
+            using System;
+            public static class Orders { public static void Submit() => throw new NotImplementedException(); }
+            """,
+        ["WD1004"] = AspNetCoreStubs + """
+            namespace App {
+                using System;
+                using Microsoft.AspNetCore.Http;
+                public static class Endpoints {
+                    public static object Create(string body) { try { return int.Parse(body); } catch (FormatException ex) { return Results.BadRequest(ex.Message); } }
+                }
+            }
+            """,
+        ["WD1101"] = """
+            public readonly struct Result { public bool IsError => false; }
+            public static class Store {
+                public static Result Save() => default;
+                public static void Run() { Save(); }
+            }
+            """,
+        ["WD2001"] = """
+            using System.Threading.Tasks;
+            public sealed class Store { public async void Save() => await Task.Delay(1); }
+            """,
+        ["WD2002"] = """
+            using System.Threading.Tasks;
+            public static class Users { public static async Task<int> Count(Task<int> query) { await Task.Yield(); return query.Result; } }
+            """,
+        ["WD2003"] = """
+            using System.IO;
+            using System.Threading.Tasks;
+            public static class Writer { public static async Task Write(string path) { using var stream = new FileStream(path, FileMode.Create); await stream.FlushAsync(); } }
+            """,
+        ["WD2004"] = AspNetCoreStubs + """
+            namespace App {
+                using System.Threading.Tasks;
+                using Microsoft.AspNetCore.Mvc;
+                public sealed class ReportsController : ControllerBase { public Task<int> Get() => Task.Run(() => 1); }
+            }
+            """,
+        ["WD3001"] = """
+            using System;
+            public static class Clock { public static DateTime Stamp() => DateTime.UtcNow; }
+            """,
+        ["WD3002"] = """
+            public sealed class Counter(int start) { public int Next() => ++start; }
+            """,
+        ["WD4001"] = """
+            using System.Diagnostics.CodeAnalysis;
+            public static class Signs { [ExcludeFromCodeCoverage] public static int Sign(int value) { if (value > 0) { return 1; } return 0; } }
+            """,
+        ["WD4002"] = """
+            public static class Streams {
+            #pragma warning disable CA2000
+                public static System.IO.Stream Open() => new System.IO.MemoryStream();
+            #pragma warning restore CA2000
+            }
+            """,
+        ["WD5001"] = """
+            using System.Data.Common;
+            public static class Sql { public static void Find(DbCommand command, string name) { command.CommandText = $"SELECT id FROM users WHERE name = '{name}'"; } }
+            """,
+    };
+
+    public static IEnumerable<object[]> RuleIds => Catalog.Rules.Select(static rule => new object[] { rule.Id });
+
+    [TestMethod]
+    public void TheAnalyzersSupportExactlyTheCatalogRulesAndTheProbe() {
+        var supported = Compiler.Analyzers.SelectMany(static analyzer => analyzer.SupportedDiagnostics).Select(static descriptor => descriptor.Id).Order(StringComparer.Ordinal);
+        var catalog = Catalog.Rules.Select(static rule => rule.Id).Append("WD0000").Order(StringComparer.Ordinal);
+
+        Assert.AreEqual(string.Join(", ", catalog), string.Join(", ", supported));
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(RuleIds))]
+    public void EachRuleHasOneAnalyzerNamedAfterIt(string id) {
+        var rule = Catalog.Find(id)!;
+        var analyzer = Assert.ContainsSingle(candidate => candidate.GetType().Name == $"{rule.Id}{rule.Name}Analyzer", Compiler.Analyzers);
+
+        Assert.AreEqual(rule.Id, string.Join(", ", analyzer.SupportedDiagnostics.Select(static descriptor => descriptor.Id)));
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(RuleIds))]
+    public async Task EachRuleReportsItsTruePositive(string id) {
+        Assert.IsTrue(s_truePositives.TryGetValue(id, out var source), $"{id} has no true-positive case here; add one.");
+
+        var findings = await Compiler.FindingsAsync(source, testContext.CancellationToken);
+
+        Assert.HasCount(1, findings.Only(id), string.Join('\n', findings));
+    }
+}

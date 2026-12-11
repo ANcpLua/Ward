@@ -1,7 +1,7 @@
 name: publish
 
 # A pushed tag vX.Y.Z (or vX.Y.Z-suffix) builds Release with warnings as errors, checks the generated
-# files against the catalog, packs ANcpLua.Ward and ANcpLua.Ward.Cli with the tag's version, pushes both to
+# files against the catalog, runs the tests, packs ANcpLua.Ward and ANcpLua.Ward.Cli with the tag's version, pushes both to
 # nuget.org and creates the GitHub release with the two packages (a prerelease when the tag has a '-').
 # The file keeps its name: nuget.org's trusted publishing policy for ANcpLua/Ward names publish.yml, with
 # no environment.
@@ -45,6 +45,8 @@ jobs:
       - run: dotnet build Ward.slnx -c Release -p:TreatWarningsAsErrors=true -p:Version=${{ steps.version.outputs.version }}
       - name: Generated files match the catalog
         run: dotnet run --project src/Ward.Cli -c Release --no-build -- gen --check
+      - name: Tests
+        run: dotnet test --solution Ward.slnx -c Release --no-build
       - run: dotnet pack Ward.slnx -c Release --no-build -o packages -p:Version=${{ steps.version.outputs.version }}
       - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1
         id: login

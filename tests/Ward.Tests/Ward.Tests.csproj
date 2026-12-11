@@ -1,0 +1,21 @@
+<Project Sdk="MSTest.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Compiles the test sources and runs the analyzers on them; the version the analyzers build against. -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="System.Globalization" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Ward.Analyzers/Ward.Analyzers.csproj" />
+    <!-- The CLI tests run its ward.dll from the test output as a child process. -->
+    <ProjectReference Include="../../src/Ward.Cli/Ward.Cli.csproj" />
+  </ItemGroup>
+</Project>
