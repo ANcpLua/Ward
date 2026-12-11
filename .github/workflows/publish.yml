@@ -1,0 +1,72 @@
+name: publish
+
+# A pushed tag vX.Y.Z (or vX.Y.Z-suffix) builds Release with warnings as errors, checks the generated
+# files against the catalog, packs ANcpLua.Ward and ANcpLua.Ward.Cli with the tag's version, pushes both to
+# nuget.org and creates the GitHub release with the two packages (a prerelease when the tag has a '-').
+# The file keeps its name: nuget.org's trusted publishing policy for ANcpLua/Ward names publish.yml, with
+# no environment.
+
+on:
+  push:
+    tags: ['v*']
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
+  CI: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: global.json
+      - name: Version from the tag
+        id: version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::Tag $GITHUB_REF_NAME is not vMAJOR.MINOR.PATCH[-suffix]."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: dotnet build Ward.slnx -c Release -p:TreatWarningsAsErrors=true -p:Version=${{ steps.version.outputs.version }}
+      - name: Generated files match the catalog
+        run: dotnet run --project src/Ward.Cli -c Release --no-build -- gen --check
+      - run: dotnet pack Ward.slnx -c Release --no-build -o packages -p:Version=${{ steps.version.outputs.version }}
+      - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1
+        id: login
+        with:
+          user: ANcpLua
+      - name: Push to nuget.org
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          for package in packages/*.nupkg; do
+            dotnet nuget push "$package" --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate
+          done
+      - name: GitHub release with the packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" packages/*.nupkg --clobber
+          else
+            prerelease=""
+            case "$VERSION" in *-*) prerelease="--prerelease" ;; esac
+            gh release create "$GITHUB_REF_NAME" packages/*.nupkg --verify-tag --title "Ward $VERSION" --generate-notes $prerelease
+          fi
+          echo "::notice::Published ANcpLua.Ward and ANcpLua.Ward.Cli $VERSION."

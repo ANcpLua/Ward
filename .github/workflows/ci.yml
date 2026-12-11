@@ -1,0 +1,34 @@
+name: ci
+
+# Every push to main and every pull request: the Release build (warnings are errors) and the check that
+# the files `ward gen` writes match the catalog. Publishing is publish.yml's, on a tag.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
+  CI: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: global.json
+      - run: dotnet build Ward.slnx -c Release -p:TreatWarningsAsErrors=true
+      - name: Generated files match the catalog
+        run: dotnet run --project src/Ward.Cli -c Release --no-build -- gen --check

@@ -216,7 +216,8 @@ internal static partial class Program {
 
     /// <summary>Prints the findings grouped by rule, source files first; returns how many it printed.</summary>
     private static int Report(List<string> lines, bool skipTests, bool rebuilt = false) {
-        var findings = new Dictionary<string, SortedSet<(bool Test, string Place)>>(StringComparer.Ordinal);
+        // Source files before test files, then by path and line number (a text sort put :24 after :237).
+        var findings = new Dictionary<string, SortedSet<(bool Test, string Path, int Line, string Place)>>(StringComparer.Ordinal);
         var otherIds = new SortedDictionary<string, int>(StringComparer.Ordinal);
         var skipped = new HashSet<string>(StringComparer.Ordinal);
         foreach (var raw in lines) {
@@ -248,7 +249,7 @@ internal static partial class Program {
                 continue;
             }
 
-            set.Add((test, where));
+            set.Add((test, path, int.Parse(match.Groups["line"].Value, System.Globalization.CultureInfo.InvariantCulture), where));
         }
 
         foreach (var key in findings.Where(static pair => pair.Value.Count == 0).Select(static pair => pair.Key).ToList()) {
@@ -273,7 +274,7 @@ internal static partial class Program {
             }
 
             Console.WriteLine($"{rule.Id} {rule.Title} ({(places.Count == 1 ? "1 place" : $"{places.Count} places")})");
-            foreach (var (_, place) in places) {
+            foreach (var (_, _, _, place) in places) {
                 Console.WriteLine($"  {place}");
             }
 

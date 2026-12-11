@@ -2,9 +2,10 @@
   <Sdk Name="ANcpLua.NET.Sdk" />
 
   <PropertyGroup>
-    <!-- The release is the tag: `ward` prereleases are 0.0.N-pre (CLAUDE.md, "Release"). -->
-    <VersionPrefix>0.0.3</VersionPrefix>
-    <VersionSuffix>pre</VersionSuffix>
+    <!-- A local build is X.Y.Z-local. The release is the tag: publish.yml passes -p:Version from it
+         (CLAUDE.md, "Release"), so a local pack never carries a published version. -->
+    <VersionPrefix>0.1.0</VersionPrefix>
+    <VersionSuffix>local</VersionSuffix>
     <Authors>Alexander Nachtmann</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/ANcpLua/Ward</RepositoryUrl>

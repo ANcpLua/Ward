@@ -88,12 +88,20 @@ Before an agent run, measure: build scratch clones with the analyzer DLL attache
 
 ## Release
 
-A prerelease is a tag and a GitHub prerelease with both `.nupkg` files attached; nuget.org waits until
-Alexander has looked at it (2026-12-11).
+A pushed tag publishes. `.github/workflows/publish.yml` runs on `v*`: Release build with warnings as
+errors, `gen --check`, pack of both packages with the tag's version, push to nuget.org through trusted
+publishing (`NuGet/login` as ANcpLua; nuget.org's policy names this repository and `publish.yml` with no
+environment, so the file keeps its name), and the GitHub release with both `.nupkg` files, a prerelease
+when the tag has a `-`. 0.1.0 was the first version on nuget.org (2026-12-11); 0.0.1-pre to 0.0.3-pre
+exist only as GitHub prereleases.
 
-1. Set `VersionPrefix` in `Directory.Build.props` (0.0.1, 0.0.2, …; the suffix stays `pre`).
-2. `heavy dotnet pack Ward.slnx -c Release -o artifacts/packages`
-3. Commit, `git tag -a v0.0.N-pre -m "..."`, push `main` and the tag.
-4. `gh release create v0.0.N-pre --prerelease --title "Ward 0.0.N-pre" --notes "..." artifacts/packages/*.nupkg`
+1. Gate on `main` and push; `ci.yml` runs the same build and `gen --check` on every push.
+2. `git tag -a vX.Y.Z -m "..."` and `git push origin vX.Y.Z`.
+3. Watch the run (`gh run watch`), then the flat-container index
+   (`https://api.nuget.org/v3-flatcontainer/ancplua.ward/index.json`), which listed new versions some
+   minutes after the push for other ANcpLua packages.
+
+0.x says the API and the rule set may still change. `VersionPrefix` in `Directory.Build.props` is the
+next version; local builds carry `-local`, so a local pack never has a published version's number.
 
 `main` takes commits directly after the gate, pushed at once; there are no pull requests here.

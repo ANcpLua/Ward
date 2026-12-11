@@ -16,18 +16,20 @@ maps each old `AL` ID to its `WD` ID or says why it did not come along.
 
 ## Use
 
-Prereleases are on the [GitHub releases](https://github.com/ANcpLua/Ward/releases) page, not on
-nuget.org yet. Download both `.nupkg` files into a folder, then:
-
-```sh
-dotnet tool install --global ANcpLua.Ward.Cli --prerelease --add-source ./packages
-```
+Both packages are on nuget.org. In a repository, the analyzers go in as a package reference and the
+command as a local tool, so every agent there runs the same version as `dotnet ward`:
 
 ```xml
-<PackageReference Include="ANcpLua.Ward" Version="0.0.3-pre" PrivateAssets="all" />
+<PackageReference Include="ANcpLua.Ward" Version="0.1.0" PrivateAssets="all" />
 ```
 
-with `./packages` as a package source in `nuget.config`.
+```sh
+dotnet new tool-manifest      # once, if the repository has no .config/dotnet-tools.json
+dotnet tool install ANcpLua.Ward.Cli
+dotnet ward brief
+```
+
+`dotnet tool install --global ANcpLua.Ward.Cli` puts `ward` on the PATH instead.
 
 ```text
 ward brief                  before writing C#: every rule as one do/don't line
@@ -41,8 +43,8 @@ ward check [solution]       rebuild (Debug, no incremental skip) and the same re
 `ward explain` also takes the old IDs (`ward explain AL1305`). `ward why` and `ward check` exit 1 when
 the build has Ward findings, so a script can gate on them; `check` exits 3 or 4 when the build itself
 failed (without or with Ward findings) and names the projects with errors. `check` also says how many
-projects and files Ward ran on, so a clean result is not mistaken for a project without the package. An incremental build prints no warnings for a
-project that is up to date, so `dotnet build | ward why` after an unchanged build reads as clean;
+projects and files Ward ran on, so a clean result is not mistaken for a project without the package.
+An incremental build prints no warnings for a project that is up to date, so `dotnet build | ward why` after an unchanged build reads as clean;
 `ward check` rebuilds everything for that reason.
 
 ## Rules
