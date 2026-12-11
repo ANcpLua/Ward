@@ -23,18 +23,21 @@ internal static class SyntaxFacts {
 
     /// <summary>
     /// Whether an `await` compiles at the node, given that it is in async code: not in the body of a
-    /// `lock` of the same function (CS1996) and not in an unsafe context (CS4004). The 2026-12-11 debunk
-    /// applied WD2003's fix, `await using`, inside a `lock` and got CS1996.
+    /// `lock` of the same function (CS1996), and not in an unsafe context unless the code builds with
+    /// LangVersion preview (CS8652 with SDK 11.0.101 on 2026-12-11: the "updated memory safety rules"
+    /// that allow it were a preview feature; look again when they ship). The 2026-12-11 debunk applied
+    /// WD2003's fix, `await using`, inside a `lock` and got CS1996.
     /// </summary>
     public static bool CanAwaitAt(SyntaxNode node) {
+        var unsafeBlocks = node.SyntaxTree.Options is not CSharpParseOptions { LanguageVersion: LanguageVersion.Preview };
         var sameFunction = true;
         for (var current = node.Parent; current is not null; current = current.Parent) {
             switch (current) {
                 case LockStatementSyntax when sameFunction:
-                case UnsafeStatementSyntax:
+                case UnsafeStatementSyntax when unsafeBlocks:
                     return false;
                 case LocalFunctionStatementSyntax local:
-                    if (local.Modifiers.Any(SyntaxKind.UnsafeKeyword)) {
+                    if (unsafeBlocks && local.Modifiers.Any(SyntaxKind.UnsafeKeyword)) {
                         return false;
                     }
 
@@ -44,7 +47,7 @@ internal static class SyntaxFacts {
                     // A lock around a lambda does not hold where the lambda awaits; an unsafe block does.
                     sameFunction = false;
                     break;
-                case MemberDeclarationSyntax member when member.Modifiers.Any(SyntaxKind.UnsafeKeyword):
+                case MemberDeclarationSyntax member when unsafeBlocks && member.Modifiers.Any(SyntaxKind.UnsafeKeyword):
                     return false;
             }
         }

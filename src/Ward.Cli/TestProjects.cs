@@ -30,10 +30,12 @@ internal static class TestProjects {
 
     /// <summary>True or false from the project file; null when the file cannot be read.</summary>
     public static bool? IsTestProject(string projectPath) {
+        // From a stream: XDocument.Load(string) takes a URI, and a pasted `[http://...proj]` suffix would be fetched.
         XDocument document;
         try {
-            document = XDocument.Load(projectPath);
-        } catch (Exception e) when (e is IOException or UnauthorizedAccessException or XmlException) {
+            using var stream = File.OpenRead(projectPath);
+            document = XDocument.Load(stream);
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or XmlException) {
             return null;
         }
 

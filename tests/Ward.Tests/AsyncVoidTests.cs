@@ -69,6 +69,33 @@ public sealed class AsyncVoidTests(TestContext testContext) {
                 public void Run() => Save();
             }
             """,
+        // CommunityToolkit.Mvvm generates the declaration; the implementation's return type is the declaration's.
+        ["PartialMethod"] = """
+            using System.Threading.Tasks;
+
+            public partial class ViewModel {
+                partial void OnNameChanged(string value);
+                async partial void OnNameChanged(string value) => await Task.Delay(1);
+                public void SetName(string value) => OnNameChanged(value);
+            }
+            """,
+        // Task.Run has a Func<Task> overload, which the method group takes after the fix.
+        ["TaskRun"] = """
+            using System.Threading.Tasks;
+
+            public sealed class Worker {
+                public Task Start() => Task.Run(Process);
+                private async void Process() => await Task.Delay(1);
+            }
+            """,
+        ["NaturalTypeToObject"] = """
+            using System.Threading.Tasks;
+
+            public sealed class Registry {
+                public object Handler() => Handle;
+                private async void Handle() => await Task.Delay(1);
+            }
+            """,
         // A method group passed as Delegate takes the natural type of the method, Func<Task> after the fix.
         ["DelegateParameter"] = """
             using System;
@@ -88,7 +115,10 @@ public sealed class AsyncVoidTests(TestContext testContext) {
     [DataRow("Override")]
     [DataRow("TimerCallback")]
     [DataRow("ActionEvent")]
+    [DataRow("PartialMethod")]
     [DataRow("PlainMethod")]
+    [DataRow("TaskRun")]
+    [DataRow("NaturalTypeToObject")]
     [DataRow("DelegateParameter")]
     public async Task TheFixOfEveryFindingCompiles(string name) {
         var source = s_cases[name];
@@ -104,6 +134,8 @@ public sealed class AsyncVoidTests(TestContext testContext) {
 
     [TestMethod]
     [DataRow("PlainMethod")]
+    [DataRow("TaskRun")]
+    [DataRow("NaturalTypeToObject")]
     [DataRow("DelegateParameter")]
     public async Task ReportsAsyncVoidWhereTaskCompiles(string name) {
         var findings = (await Compiler.FindingsAsync(s_cases[name], testContext.CancellationToken)).Only("WD2001");

@@ -178,7 +178,7 @@ internal static class Catalog {
                 "Await the method at each call site; a caller that cannot await becomes async itself.",
                 "For a lambda, use a loop with `await` (`foreach (var item in items) await SaveAsync(item);`), `Parallel.ForEachAsync`, or an overload that takes `Func<Task>`.",
             ],
-            Silent: "Event handlers and lambdas with `(object, EventArgs)` parameters, async lambdas that return a `Task`, and local functions. Also methods whose return type `Task` would not compile: overrides and interface implementations (`ICommand.Execute`), whose base type or interface fixes `void`, and a method the same type passes as a delegate that returns void (`new Timer(OnTick)`, `Clicked += OnClicked` with an `Action`)."),
+            Silent: "Event handlers and lambdas with `(object, EventArgs)` parameters, async lambdas that return a `Task`, and local functions. Also methods whose return type `Task` would not compile: overrides, interface implementations (`ICommand.Execute`) and partial methods, whose base type, interface or partial declaration fixes `void`; and a method the same type passes as a delegate that returns void where no overload takes one that returns a value (`new Timer(OnTick)`, `Clicked += OnClicked` with an `Action`; `Task.Run(Process)` is reported)."),
         new(
             Id: "WD2002",
             OldId: "AL1305",

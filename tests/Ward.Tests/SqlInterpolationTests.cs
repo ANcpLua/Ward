@@ -15,7 +15,7 @@ public sealed class SqlInterpolationTests(TestContext testContext) {
 
     [TestMethod]
     [DataRow("SET search_path = {schema}")]
-    [DataRow("set search_path to {schema}")]
+    [DataRow("set search_path = '{schema}'")]
     [DataRow("SET LOCAL statement_timeout TO '{ms}'")]
     [DataRow("SET SESSION search_path = '{schema}'")]
     public async Task AHoleInASetStatementIsNotReported(string sql) {

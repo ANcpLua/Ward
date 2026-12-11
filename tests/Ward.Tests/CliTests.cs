@@ -29,9 +29,10 @@ public sealed class CliTests(TestContext testContext) {
     [TestMethod]
     public async Task CheckExitsZeroWhenWardRanAndFoundNothing() {
         using var scratch = new ScratchDirectory();
+        // The probe line names the assembly, and a name with a space must still count as a run.
         scratch.Write("WithWard.csproj", $"""
             <Project Sdk="Microsoft.NET.Sdk">
-              <PropertyGroup><TargetFramework>{s_targetFramework}</TargetFramework></PropertyGroup>
+              <PropertyGroup><TargetFramework>{s_targetFramework}</TargetFramework><AssemblyName>With Ward</AssemblyName></PropertyGroup>
               <ItemGroup>
                 <Analyzer Include="{typeof(WardAnalyzer).Assembly.Location}" />
                 <CompilerVisibleProperty Include="WardCheck" />

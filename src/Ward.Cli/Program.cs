@@ -16,8 +16,8 @@ internal static partial class Program {
           ward why <line>...          the same for pasted build lines (stdin is not read then)
           ward check [path] [options] rebuild (Debug, --no-incremental, warnings not as errors) and run `why`
                                       (both take --skip-tests: drop findings in test projects, those whose
-                                      project file uses MSTest.Sdk, sets IsTestProject or references a
-                                      test framework package)
+                                      project file uses MSTest.Sdk, sets IsTestProject or
+                                      IsTestingPlatformApplication, or references a test framework package)
           ward gen [--check]          write descriptors, docs and editorconfig from the catalog
                                       (in the Ward repository; --check exits 1 on drift)
           ward new <Name> [--band N]  add a rule: catalog entry and analyzer skeleton (Ward repository)
@@ -146,7 +146,8 @@ internal static partial class Program {
         return Report(lines, skipTests) > 0 ? 1 : 0;
     }
 
-    [GeneratedRegex(@"warning WD0000: Ward ran on (?<project>\S+) \((?<files>\d+) files\)")]
+    // An assembly name may hold spaces; a project the regex missed would read as "Ward did not run" (exit 5).
+    [GeneratedRegex(@"warning WD0000: Ward ran on (?<project>.+?) \((?<files>\d+) files\)")]
     private static partial Regex RanLine();
 
     [GeneratedRegex(@"\[(?<project>[^\]]+\.(?:cs|es|fs|vb)proj)\]\s*$")]

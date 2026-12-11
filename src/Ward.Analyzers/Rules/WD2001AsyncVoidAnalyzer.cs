@@ -44,11 +44,13 @@ public sealed class WD2001AsyncVoidAnalyzer : WardAnalyzer {
         compilation.GetTypeByMetadataName("System.EventArgs") is { } eventArgs &&
         SyntaxFacts.InheritsFrom(method.Parameters[1].Type, eventArgs);
 
-    // An override or an interface implementation takes its return type from the base or the interface,
-    // so the fix (`void` to `Task`) does not compile there: CS0508, CS0738, CS9334. The 2026-12-11 debunk
-    // applied it to `ICommand.Execute`.
+    // An override, an interface implementation or a partial method takes its return type from the base,
+    // the interface or the partial declaration, so the fix (`void` to `Task`) does not compile there:
+    // CS0508, CS0738, CS9334, and for the `partial void On...Changed` hooks that CommunityToolkit.Mvvm
+    // generates, a partial pair that no longer matches. The 2026-12-11 debunk applied it to `ICommand.Execute`.
     private static bool SignatureIsFixed(IMethodSymbol method) {
-        if (method.IsOverride || method.ExplicitInterfaceImplementations.Length > 0) {
+        if (method.IsOverride || method.ExplicitInterfaceImplementations.Length > 0 ||
+            method.PartialDefinitionPart is not null || method.PartialImplementationPart is not null) {
             return true;
         }
 
@@ -66,7 +68,9 @@ public sealed class WD2001AsyncVoidAnalyzer : WardAnalyzer {
 
     // `new Timer(OnTick)`, `button.Clicked += OnClicked` with an Action: the method group converts to a
     // delegate that returns void, and with `Task` it no longer does (CS0407). Looked up in the type
-    // declaration of this file, which holds such a reference for a private method.
+    // declaration of this file, which holds such a reference for a private method. Still reported: a
+    // conversion to `Delegate` or `object`, which takes the method's natural type, and an argument where an
+    // overload takes a delegate that returns a value (`Task.Run(Process)` then picks `Func<Task>`).
     private static bool IsVoidDelegateTarget(MethodDeclarationSyntax method, IMethodSymbol symbol, SemanticModel model, CancellationToken cancellationToken) {
         var scope = method.Parent;
         while (scope?.Parent is TypeDeclarationSyntax outer) {
@@ -86,7 +90,28 @@ public sealed class WD2001AsyncVoidAnalyzer : WardAnalyzer {
             if (model.GetOperation(reference, cancellationToken) is IMethodReferenceOperation { Parent: IDelegateCreationOperation creation } target &&
                 SymbolEqualityComparer.Default.Equals(target.Method.OriginalDefinition, symbol) &&
                 creation.Type is INamedTypeSymbol { DelegateInvokeMethod.ReturnsVoid: true } &&
-                creation.Parent is not IConversionOperation { Type.SpecialType: SpecialType.System_Delegate or SpecialType.System_MulticastDelegate }) {
+                creation.Parent is not IConversionOperation { Type.TypeKind: not TypeKind.Delegate } &&
+                !OverloadTakesValueDelegate(creation.Parent)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool OverloadTakesValueDelegate(IOperation? argument) {
+        if (argument is not IArgumentOperation { Parameter: { } parameter } ||
+            argument.Parent switch {
+                IInvocationOperation invocation => invocation.TargetMethod,
+                IObjectCreationOperation creation => creation.Constructor,
+                _ => null,
+            } is not { } called) {
+            return false;
+        }
+
+        foreach (var member in called.ContainingType.GetMembers(called.Name)) {
+            if (member is IMethodSymbol overload && overload.Parameters.Length > parameter.Ordinal &&
+                overload.Parameters[parameter.Ordinal].Type is INamedTypeSymbol { DelegateInvokeMethod.ReturnsVoid: false }) {
                 return true;
             }
         }

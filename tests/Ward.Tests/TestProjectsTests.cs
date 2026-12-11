@@ -32,6 +32,13 @@ public sealed class TestProjectsTests {
     }
 
     [TestMethod]
+    public void AProjectNamedByAUrlIsUnknownAndNotFetched() {
+        // A pasted line can end in `[http://.../x.csproj]`; XDocument.Load(string) would open the URL and
+        // throw an HttpRequestException out of `ward why`. Port 1 refuses at once, offline.
+        Assert.IsNull(TestProjects.IsTestProject("http://127.0.0.1:1/App.Tests.csproj"));
+    }
+
+    [TestMethod]
     public void AProjectFileThatCannotBeReadIsUnknown() {
         using var scratch = new ScratchDirectory();
 

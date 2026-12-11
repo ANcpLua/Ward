@@ -1,3 +1,4 @@
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Text;
 
 namespace Ward.Tests;
@@ -116,6 +117,17 @@ public sealed class AwaitUsingTests(TestContext testContext) {
 
         var errors = Compiler.Errors(Compiler.Compile(fixedSource));
         Assert.IsEmpty(errors, $"WD2003 reported {findings.Count} place(s) whose fix does not compile:\n{string.Join('\n', errors)}\n{fixedSource}");
+    }
+
+    [TestMethod]
+    public async Task ReportsUsingInAnUnsafeBlockWhereThePreviewLetsItAwait() {
+        // With SDK 11.0.101 (2026-12-11), LangVersion preview allows await in an unsafe context.
+        var source = s_cases["InUnsafeBlock"];
+        var findings = (await Compiler.FindingsAsync(source, LanguageVersion.Preview, testContext.CancellationToken)).Only("WD2003");
+        var fixedSource = Compiler.Edit(source, findings.Select(static finding => new TextChange(new TextSpan(finding.Location.SourceSpan.Start, 0), "await ")));
+
+        Assert.HasCount(1, findings);
+        Assert.IsEmpty(Compiler.Errors(Compiler.Compile("Test", fixedSource, LanguageVersion.Preview)));
     }
 
     [TestMethod]

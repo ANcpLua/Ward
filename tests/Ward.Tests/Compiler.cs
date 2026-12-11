@@ -26,12 +26,15 @@ internal static class Compiler {
             .Select(static type => (DiagnosticAnalyzer)Activator.CreateInstance(type)!),
     ];
 
-    public static CSharpCompilation Compile(string source, params MetadataReference[] references) => Compile("Test", source, references);
+    public static CSharpCompilation Compile(string source, params MetadataReference[] references) => Compile("Test", source, LanguageVersion.Default, references);
 
     public static CSharpCompilation Compile(string assemblyName, string source, params MetadataReference[] references) =>
+        Compile(assemblyName, source, LanguageVersion.Default, references);
+
+    public static CSharpCompilation Compile(string assemblyName, string source, LanguageVersion languageVersion, params MetadataReference[] references) =>
         CSharpCompilation.Create(
             assemblyName,
-            [CSharpSyntaxTree.ParseText(source, path: $"{assemblyName}.cs")],
+            [CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(languageVersion), path: $"{assemblyName}.cs")],
             [.. s_runtime, .. references],
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable, allowUnsafe: true));
 
@@ -48,8 +51,11 @@ internal static class Compiler {
     }
 
     /// <summary>The Ward findings in source that compiles; a case whose source does not compile proves nothing.</summary>
-    public static async Task<IReadOnlyList<Diagnostic>> FindingsAsync(string source, CancellationToken cancellationToken, params MetadataReference[] references) {
-        var compilation = Compile(source, references);
+    public static Task<IReadOnlyList<Diagnostic>> FindingsAsync(string source, CancellationToken cancellationToken, params MetadataReference[] references) =>
+        FindingsAsync(source, LanguageVersion.Default, cancellationToken, references);
+
+    public static async Task<IReadOnlyList<Diagnostic>> FindingsAsync(string source, LanguageVersion languageVersion, CancellationToken cancellationToken, params MetadataReference[] references) {
+        var compilation = Compile("Test", source, languageVersion, references);
         var errors = Errors(compilation);
         Assert.IsEmpty(errors, $"The case does not compile:\n{string.Join('\n', errors)}");
         var diagnostics = await compilation.WithAnalyzers(Analyzers).GetAnalyzerDiagnosticsAsync(cancellationToken);

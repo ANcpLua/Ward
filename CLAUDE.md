@@ -80,7 +80,7 @@ before it packs.
 `tests/Ward.Tests` came in 0.1.1, after a debunk of 0.1.0 on 2026-12-11 found what neither the build nor
 `gen --check` shows: WD2001's and WD2003's fixes did not compile in some places they were reported
 (CS0738, CS1996), `ward why "<line>"` waited on an open stdin, `ward check` exited 0 when Ward never ran,
-and an emptied or unregistered analyzer passed the gate. The suite (96 tests on 2026-12-11, about 2 s):
+and an emptied or unregistered analyzer passed the gate. The suite (103 tests on 2026-12-11, about 2 s):
 
 - Rules: `Compiler` compiles a case against the test host's .NET runtime, fails the test when the case
   itself does not compile, and runs every `[DiagnosticAnalyzer]` type in Ward.Analyzers.dll. For a rule
@@ -116,13 +116,13 @@ Before an agent run, measure: build scratch clones with the analyzer DLL attache
 ## Release
 
 A pushed tag publishes. `.github/workflows/publish.yml` runs on `v*`: Release build with warnings as
-errors, `gen --check`, pack of both packages with the tag's version, push to nuget.org through trusted
+errors, `gen --check`, the tests, pack of both packages with the tag's version, push to nuget.org through trusted
 publishing (`NuGet/login` as ANcpLua; nuget.org's policy names this repository and `publish.yml` with no
 environment, so the file keeps its name), and the GitHub release with both `.nupkg` files, a prerelease
 when the tag has a `-`. 0.1.0 was the first version on nuget.org (2026-12-11); 0.0.1-pre to 0.0.3-pre
 exist only as GitHub prereleases.
 
-1. Gate on `main` and push; `ci.yml` runs the same build and `gen --check` on every push.
+1. Gate on `main` and push; `ci.yml` runs the same build, `gen --check` and tests on every push.
 2. `git tag -a vX.Y.Z -m "..."` and `git push origin vX.Y.Z`.
 3. Watch the run (`gh run watch`), then the flat-container index
    (`https://api.nuget.org/v3-flatcontainer/ancplua.ward/index.json`), which listed new versions some
