@@ -1,0 +1,20 @@
+<Project>
+  <Sdk Name="ANcpLua.NET.Sdk" />
+
+  <PropertyGroup>
+    <!-- The release is the tag: `ward` prereleases are 0.0.N-pre (CLAUDE.md, "Release"). -->
+    <VersionPrefix>0.0.1</VersionPrefix>
+    <VersionSuffix>pre</VersionSuffix>
+    <Authors>Alexander Nachtmann</Authors>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/ANcpLua/Ward</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageProjectUrl>$(RepositoryUrl)</PackageProjectUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <ArtifactsPath>$(MSBuildThisFileDirectory)artifacts</ArtifactsPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)README.md" Pack="true" PackagePath="/" Visible="false" />
+  </ItemGroup>
+</Project>

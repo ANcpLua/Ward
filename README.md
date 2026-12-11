@@ -1,0 +1,45 @@
+# Ward
+
+Roslyn rules for C# that coding agents write, and `ward`, a command that tells the agent what each
+rule wants. The rules catch what agents get wrong and a build does not: a catch-all that drops the
+failure, a result value nobody reads, `.Result` inside async code, the system clock as a hidden
+input, a `NotImplementedException` stub, a suppression without a reason. Each rule has one fix an
+agent can apply without guessing intent.
+
+| Package | What it is |
+| --- | --- |
+| `ANcpLua.Ward` | the analyzers (`WD` rule IDs), referenced by a project |
+| `ANcpLua.Ward.Cli` | the .NET tool; the command is `ward` |
+
+Ward started on 2026-12-11 from the rules of ANcpLua.Analyzers that caught real defects; `docs/rules.md`
+maps each old `AL` ID to its `WD` ID or says why it did not come along.
+
+## Use
+
+Prereleases are on the [GitHub releases](https://github.com/ANcpLua/Ward/releases) page, not on
+nuget.org yet. Download both `.nupkg` files into a folder, then:
+
+```sh
+dotnet tool install --global ANcpLua.Ward.Cli --prerelease --add-source ./packages
+```
+
+```xml
+<PackageReference Include="ANcpLua.Ward" Version="0.0.1-pre" PrivateAssets="all" />
+```
+
+with `./packages` as a package source in `nuget.config`.
+
+```text
+ward brief                  before writing C#: every rule as one do/don't line
+ward rules                  ID, severity, title, the AL ID it replaces
+ward explain WD2002         one rule: what it catches, why, bad and good code, the fix steps
+dotnet build | ward why     each Ward finding grouped by rule, with its fix once
+```
+
+`ward explain` also takes the old IDs (`ward explain AL1305`). `ward why` exits 1 when the build has
+Ward findings, so a script can gate on it.
+
+## Rules
+
+See [docs/rules.md](docs/rules.md). Every rule is a warning by default; a repository changes one in its
+`.editorconfig` (`dotnet_diagnostic.WD2002.severity = none`, with a comment that says why).

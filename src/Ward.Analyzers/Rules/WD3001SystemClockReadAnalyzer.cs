@@ -1,0 +1,48 @@
+namespace Ward.Rules;
+
+/// <summary>`DateTime.Now`, `UtcNow` and the DateTimeOffset pair where TimeProvider exists. Migrated from AL1701.</summary>
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class WD3001SystemClockReadAnalyzer : WardAnalyzer {
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Descriptors.WD3001];
+
+    protected override void Register(AnalysisContext context) =>
+        context.RegisterCompilationStartAction(static start => {
+            var compilation = start.Compilation;
+            if (compilation.GetTypeByMetadataName("System.TimeProvider") is not { } timeProvider) {
+                return;
+            }
+
+            var dateTime = compilation.GetSpecialType(SpecialType.System_DateTime);
+            var dateTimeOffset = compilation.GetTypeByMetadataName("System.DateTimeOffset");
+            start.RegisterOperationAction(ctx => Analyze(ctx, timeProvider, dateTime, dateTimeOffset), OperationKind.PropertyReference);
+        });
+
+    private static void Analyze(OperationAnalysisContext context, INamedTypeSymbol timeProvider, INamedTypeSymbol dateTime, INamedTypeSymbol? dateTimeOffset) {
+        var property = ((IPropertyReferenceOperation)context.Operation).Property;
+        var replacement = property.Name switch {
+            "Now" => "GetLocalNow",
+            "UtcNow" => "GetUtcNow",
+            _ => null,
+        };
+        if (replacement is null) {
+            return;
+        }
+
+        var owner = property.ContainingType;
+        var isDateTime = SymbolEqualityComparer.Default.Equals(owner, dateTime);
+        if (!isDateTime && !SymbolEqualityComparer.Default.Equals(owner, dateTimeOffset)) {
+            return;
+        }
+
+        if (SyntaxFacts.InheritsFrom(context.ContainingSymbol.ContainingType, timeProvider)) {
+            return;
+        }
+
+        context.ReportDiagnostic(Diagnostic.Create(
+            Descriptors.WD3001,
+            context.Operation.Syntax.GetLocation(),
+            isDateTime ? "DateTime" : "DateTimeOffset",
+            property.Name,
+            replacement));
+    }
+}

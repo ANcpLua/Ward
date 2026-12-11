@@ -1,0 +1,84 @@
+# Ward
+
+Roslyn analyzers for C# that coding agents write (package `ANcpLua.Ward`, rule IDs `WD`), and the
+`ward` command that gives an agent each rule's fix (package `ANcpLua.Ward.Cli`). README.md is for
+people who use it; this file is for agents who change it.
+
+## Architecture
+
+```text
+src/Ward.Cli/Catalog.cs            every rule's text: ID, old AL ID, title, message, what it catches,
+                                   why it matters for agents, bad and good code, fix steps, what it leaves alone
+src/Ward.Cli/Program.cs, Text.cs   the commands: brief, rules, explain, why, gen, new, version
+src/Ward.Cli/Generator.cs          `ward gen`: writes the files below from the catalog
+src/Ward.Cli/Scaffold.cs           `ward new`: catalog entry with the next free ID + analyzer skeleton
+src/Ward.Analyzers/Rules/          one analyzer per rule, `WD####NameAnalyzer.cs`; finds the code, nothing else
+src/Ward.Analyzers/Descriptors.g.cs   generated: one DiagnosticDescriptor per rule
+docs/rules.md, docs/rules/WD####.md   generated: index with the AL mapping, one page per rule
+docs/ward.editorconfig             generated: every rule at its default severity, with its fix line
+```
+
+The catalog is the one place a rule's words live, so the build message, the rule page and
+`ward explain` cannot disagree. It sits in the CLI and not in the analyzer so the analyzer DLL holds
+constant descriptors (RS1017 wants constant IDs) and none of the long text. ID bands: 1xxx failures and
+results, 2xxx async, 3xxx hidden state, 4xxx hiding a problem from the tools, 5xxx security.
+
+Each descriptor's message ends with `(ward explain WD####)`, and the .NET 11 SDK prints the help link
+after it (seen in a build on 2026-12-11), so an agent reading a build line finds the fix either way.
+`ward why` strips both when it groups lines.
+
+The analyzers depend on Microsoft.CodeAnalysis 5.12.0 only, the compiler inside .NET SDK 11.0.101
+(`csc.deps.json`, 2026-12-11). A newer pin would fail to load in that compiler with CS9057. They do not
+use ANcpLua.Roslyn.Utilities, so the package ships one DLL.
+
+## Add a rule
+
+1. `dotnet run --project src/Ward.Cli -- new <PascalName> --band <1-5>` adds a catalog entry with the
+   next free ID and writes `src/Ward.Analyzers/Rules/WD####<Name>Analyzer.cs`.
+2. Fill every `TODO` of the entry. The message is one sentence without a period (RS1032) and names the
+   value at fault through `{0}`; the fix steps are edits an agent can make without knowing intent the
+   code does not show. A rule whose fix needs that intent stays out: ANcpLua.Analyzers 3.2 measured
+   such rules as noise (commit d7b58e2 there, 2026-12-11).
+3. `dotnet run --project src/Ward.Cli -- gen`, then write the analyzer against `Descriptors.WD####`.
+4. Build, and try the rule on real code: a scratch copy of a repository that references the package
+   (see "Feedback instead of tests").
+
+To drop a rule, delete its catalog entry and analyzer, run `gen`, and name in the commit message the
+last commit that has it. Rules are self-contained, so one comes back from git whole. Alexander's
+standing rule since 2026-12-11: a rule that isn't meaningful, cohesive or useful is deleted that way.
+
+## Gate
+
+```bash
+heavy dotnet build Ward.slnx -c Release          # warnings are errors in Release (ANcpLua.NET.Sdk)
+dotnet artifacts/bin/Ward.Cli/release/ward.dll gen --check   # exit 1 when a generated file drifted
+```
+
+The build uses ANcpLua.NET.Sdk 6.0.1 (`global.json`, named once in `Directory.Build.props`) and .NET
+SDK 11.0.101. `heavy` (~/.local/bin) runs one heavy step at a time on this Mac; exit 75 means retry.
+
+## Feedback instead of tests
+
+There is no test project, by Alexander's choice on 2026-12-11: a rule is judged by agents that build
+real code with it. Copy a project to a scratch folder outside `~/RiderProjects`, reference the packed
+prerelease from a local source, and run an agent on the Anthropic API key:
+
+```bash
+VITALS_ANTHROPIC_KEY=anthropic-ref-optimize claude-opus --effort medium "<prompt>"
+```
+
+Ask it to build, read the findings through `ward why` and `ward explain`, fix one or two, and say which
+findings helped, which misled, and what `ward` should say differently. The organization's monthly limit
+had about $88 left on 2026-12-11, so one focused run per question.
+
+## Release
+
+A prerelease is a tag and a GitHub prerelease with both `.nupkg` files attached; nuget.org waits until
+Alexander has looked at it (2026-12-11).
+
+1. Set `VersionPrefix` in `Directory.Build.props` (0.0.1, 0.0.2, …; the suffix stays `pre`).
+2. `heavy dotnet pack Ward.slnx -c Release -o artifacts/packages`
+3. Commit, `git tag -a v0.0.N-pre -m "..."`, push `main` and the tag.
+4. `gh release create v0.0.N-pre --prerelease --title "Ward 0.0.N-pre" --notes "..." artifacts/packages/*.nupkg`
+
+`main` takes commits directly after the gate, pushed at once; there are no pull requests here.

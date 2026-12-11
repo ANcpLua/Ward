@@ -1,0 +1,419 @@
+namespace Ward.Cli;
+
+/// <summary>Severity a rule has by default; a repository changes it in .editorconfig.</summary>
+internal enum Level { Warning, Error }
+
+/// <summary>
+/// One rule. Everything Ward says about a rule comes from here: the analyzer's descriptor
+/// (src/Ward.Analyzers/Descriptors.g.cs), docs/rules/*.md, docs/rules.md, docs/ward.editorconfig and
+/// the CLI's output. `ward gen` writes the files; the analyzer class only finds the code.
+/// </summary>
+/// <param name="Id">WD + four digits. Bands: 1xxx failures and results, 2xxx async, 3xxx hidden state,
+/// 4xxx hiding a problem from the tools, 5xxx security.</param>
+/// <param name="OldId">The ANcpLua.Analyzers ID it came from (as of b457a07), or empty for a rule new in Ward.</param>
+/// <param name="Name">PascalCase name; the analyzer class is `{Name}Analyzer` in src/Ward.Analyzers/Rules.</param>
+/// <param name="Message">Descriptor message format; one sentence, no period, `{0}`… filled by the analyzer.</param>
+/// <param name="Catches">What the rule reports, exactly.</param>
+/// <param name="Why">Why it matters when an agent writes the code.</param>
+/// <param name="Fix">The edit, as steps; the first is the usual one.</param>
+/// <param name="Silent">What it does not report, so a fix does not go further than needed.</param>
+internal sealed record Rule(
+    string Id,
+    string OldId,
+    string Name,
+    string Category,
+    Level Level,
+    string Title,
+    string Message,
+    string Catches,
+    string Why,
+    string Bad,
+    string Good,
+    string[] Fix,
+    string Silent);
+
+/// <summary>An ANcpLua.Analyzers rule that did not come along, with the reason.</summary>
+internal sealed record Dropped(string[] OldIds, string Reason);
+
+internal static class Catalog {
+    /// <summary>The ANcpLua.Analyzers commit the migration read (2026-12-11).</summary>
+    public const string SourceCommit = "ANcpLua/ANcpLua.Analyzers@b457a07";
+
+    public const string Repository = "https://github.com/ANcpLua/Ward";
+
+    public static readonly Rule[] Rules = [
+        new(
+            Id: "WD1001",
+            OldId: "AL1309",
+            Name: "SwallowedException",
+            Category: "Failures",
+            Level: Level.Warning,
+            Title: "Do not swallow an exception in a catch-all",
+            Message: "The catch-all in '{0}' drops the exception, so the caller cannot tell that it failed",
+            Catches: "A `catch`, `catch (Exception)` or `catch (Exception ex)` without a `when` filter whose block neither throws nor reads the exception variable: an empty block, or one that only returns a constant (`return null;`, `return default;`, `return false;`, `return;`), `continue;` or `break;`.",
+            Why: "An agent adds a catch-all to make a crash or a red test go away. The failure then leaves the output for good: the next run, the reviewer and the user see a null or a default where an error was. A failure that is returned, rethrown or logged stays visible.",
+            Bad: """
+                 try { return DateOnly.Parse(text); }
+                 catch (Exception) { return null; }
+                 """,
+            Good: """
+                  try { return DateOnly.Parse(text); }
+                  catch (FormatException ex) { return Error.Validation("date", $"'{text}' is not a date: {ex.Message}"); }
+                  """,
+            Fix: [
+                "Catch the type the code expects (`FormatException`, `IOException`, `HttpRequestException`) instead of `Exception`.",
+                "Hand the failure to the caller: return it as a result or error value, or rethrow with `throw;`.",
+                "If ignoring it is right, catch the exact type and log it with the exception: `logger.LogWarning(ex, \"...\")`.",
+            ],
+            Silent: "A catch of a named type other than `Exception` (`catch (OperationCanceledException)`), a catch with `when`, a block that throws, a block that reads the exception variable, and a block with any other statement."),
+        new(
+            Id: "WD1002",
+            OldId: "",
+            Name: "ExceptionWithoutMessage",
+            Category: "Failures",
+            Level: Level.Warning,
+            Title: "Give a thrown exception a message",
+            Message: "'{0}' is thrown without a message; say which value was wrong and what was expected",
+            Catches: "`throw new T()` with no arguments, where `T` has a constructor that takes a message. `NotImplementedException` is WD1003's; `OperationCanceledException` and `TaskCanceledException` are left alone.",
+            Why: "The message is the first line the next agent reads in a log or a failed test. `InvalidOperationException: Operation is not valid due to the current state of the object.` names neither the operation nor the state, so the next run starts by guessing.",
+            Bad: """
+                 if (order.Lines.Count == 0) throw new InvalidOperationException();
+                 """,
+            Good: """
+                  if (order.Lines.Count == 0) throw new InvalidOperationException($"Order {order.Id} has no lines; add a line before submitting it.");
+                  """,
+            Fix: [
+                "Pass a message that names the value and what was expected: `$\"Order {order.Id} has no lines\"`.",
+                "For an argument, use the argument exception's helper or name the parameter: `ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count);` or `throw new ArgumentException(\"must not be empty\", nameof(name));`.",
+            ],
+            Silent: "`throw;`, a `new` with any argument, exception types without a message constructor, and generated code."),
+        new(
+            Id: "WD1003",
+            OldId: "",
+            Name: "NotImplementedStub",
+            Category: "Failures",
+            Level: Level.Warning,
+            Title: "Implement the member instead of throwing NotImplementedException",
+            Message: "'{0}' throws NotImplementedException, a placeholder the build cannot see",
+            Catches: "`throw new NotImplementedException(...)` as a statement or an expression.",
+            Why: "Agents scaffold a member with a stub, the build passes, and the stub ships. The gap shows up at run time in front of a user, while the agent reported the task as done.",
+            Bad: """
+                 public decimal Total() => throw new NotImplementedException();
+                 """,
+            Good: """
+                  public decimal Total() => Lines.Sum(static line => line.Price * line.Quantity);
+                  """,
+            Fix: [
+                "Write the implementation.",
+                "If this type cannot support the member (an interface member that does not apply), throw `NotSupportedException` with a message that says why.",
+                "If nothing calls it, delete the member.",
+            ],
+            Silent: "`NotSupportedException` and generated code."),
+        new(
+            Id: "WD1004",
+            OldId: "AL1310",
+            Name: "ExceptionDetailsInResponse",
+            Category: "Failures",
+            Level: Level.Warning,
+            Title: "Do not send exception details to the client",
+            Message: "'{0}' sends the exception's text to the client",
+            Catches: "`ex.Message`, `ex.StackTrace` or `ex.ToString()` of a catch variable passed to `Results` or `TypedResults` `.BadRequest`, `.Problem`, `.StatusCode` or `.Json` (ASP.NET Core).",
+            Why: "Agents put `ex.Message` into the response to make an error helpful. It shows SQL, file paths and type names to every caller, and the log, where the detail belongs, gets nothing.",
+            Bad: """
+                 catch (Exception ex) { return Results.Problem(ex.Message); }
+                 """,
+            Good: """
+                  catch (DbException ex)
+                  {
+                      logger.LogError(ex, "Saving order {OrderId} failed", id);
+                      return Results.Problem("Saving the order failed.");
+                  }
+                  """,
+            Fix: [
+                "Log the exception: `logger.LogError(ex, \"Saving order {OrderId} failed\", id);`.",
+                "Return a fixed text that says what failed, without the exception's text.",
+            ],
+            Silent: "Exception text written to a log, to a result value or to anything other than these response factories."),
+        new(
+            Id: "WD1101",
+            OldId: "",
+            Name: "DiscardedResult",
+            Category: "Results",
+            Level: Level.Warning,
+            Title: "Do not drop a result value",
+            Message: "The {0} returned by '{1}' is dropped, and with it any failure it holds",
+            Catches: "A call used as a statement, awaited or not, whose return type is a result: `ErrorOr<T>`, `Result`, `Result<T>`, `Result<T, E>`, `Either<L, R>`, `Option<T>`, `Maybe<T>`, `OneOf<...>`, `Fin<T>`, `Validation<...>`, or a C# 15 `union`.",
+            Why: "A result type moves a failure into the return value. When the call stands alone the failure disappears with no exception and no log line, which is worse than a throw. Agents do this when they call a method for its effect and the signature looks like a status.",
+            Bad: """
+                 orders.Cancel(orderId);          // returns ErrorOr<Success>
+                 return Results.NoContent();
+                 """,
+            Good: """
+                  var cancelled = orders.Cancel(orderId);
+                  return cancelled.Match(_ => Results.NoContent(), errors => errors.ToProblem());
+                  """,
+            Fix: [
+                "Assign the result and handle the failure: return it, match it, or map it into the caller's result.",
+                "If dropping the failure is right, write `_ = orders.Cancel(orderId);` so the choice is visible.",
+            ],
+            Silent: "`_ = Call();`, a result that is assigned, returned, passed on or matched."),
+        new(
+            Id: "WD2001",
+            OldId: "AL1300",
+            Name: "AsyncVoid",
+            Category: "Async",
+            Level: Level.Warning,
+            Title: "Return Task from an async method",
+            Message: "'{0}' is async void, so nothing can await it and an exception it throws ends the process",
+            Catches: "An `async void` method that is not an event handler `(object sender, EventArgs e)`.",
+            Why: "Agents write `async void` when a method just needs to await something. The caller continues before the work ends, a test passes by timing, and an exception skips every `catch` of the caller.",
+            Bad: """
+                 public async void Save() => await store.WriteAsync(data);
+                 """,
+            Good: """
+                  public async Task Save() => await store.WriteAsync(data);
+                  """,
+            Fix: [
+                "Change `void` to `Task`.",
+                "Await the method at each call site; a caller that cannot await becomes async itself.",
+            ],
+            Silent: "Event handlers with `(object, EventArgs)` parameters, async lambdas and local functions."),
+        new(
+            Id: "WD2002",
+            OldId: "AL1305",
+            Name: "BlockingWaitInAsync",
+            Category: "Async",
+            Level: Level.Warning,
+            Title: "Await instead of blocking in async code",
+            Message: "'{0}' blocks a thread inside async code; write {1}",
+            Catches: "`.Result`, `.Wait()` and `.GetAwaiter().GetResult()` on a `Task` or `ValueTask`, and `Thread.Sleep(...)`, inside an async method, async lambda or async local function. Since 0.0.1 it also reports `Thread.Sleep`, which AL1305 did not.",
+            Why: "Blocking inside async code can deadlock under a synchronization context (UI, old ASP.NET, some test runners) and holds a pool thread while it waits. Agents reach for `.Result` when a signature is in the way and for `Thread.Sleep` in retry loops.",
+            Bad: """
+                 var user = client.GetUserAsync(id).Result;
+                 Thread.Sleep(500);
+                 """,
+            Good: """
+                  var user = await client.GetUserAsync(id);
+                  await Task.Delay(500, cancellationToken);
+                  """,
+            Fix: [
+                "`task.Result`, `task.Wait()` and `task.GetAwaiter().GetResult()` become `await task`.",
+                "`Thread.Sleep(ms)` becomes `await Task.Delay(ms, cancellationToken)`.",
+            ],
+            Silent: "Synchronous methods, where the rule cannot tell whether blocking is safe. A `.Result` after `await Task.WhenAll(...)` is reported; `await task` is right there too."),
+        new(
+            Id: "WD2003",
+            OldId: "AL1304",
+            Name: "AwaitUsing",
+            Category: "Async",
+            Level: Level.Warning,
+            Title: "Dispose an IAsyncDisposable with await using",
+            Message: "'{0}' implements IAsyncDisposable; write 'await using' in async code",
+            Catches: "A `using` declaration or statement inside async code whose type implements `IAsyncDisposable`.",
+            Why: "`using` calls `Dispose`, which on streams, database connections and DI scopes blocks on the flush or skips it; some types throw from `Dispose` when they hold async-only resources.",
+            Bad: """
+                 using var connection = new NpgsqlConnection(connectionString);
+                 """,
+            Good: """
+                  await using var connection = new NpgsqlConnection(connectionString);
+                  """,
+            Fix: ["Write `await using` in place of `using`."],
+            Silent: "Synchronous methods, and types that implement only `IDisposable`."),
+        new(
+            Id: "WD2004",
+            OldId: "AL1109",
+            Name: "TaskRunInRequestHandler",
+            Category: "Async",
+            Level: Level.Warning,
+            Title: "Do not wrap request work in Task.Run",
+            Message: "Task.Run in request handler '{0}' moves the work to another pool thread and gains nothing",
+            Catches: "`Task.Run(...)` in a public method of an MVC controller or in a Razor Pages handler (`OnGet…`, `OnPost…`, `OnPut…`, `OnDelete…`, `OnPatch…`).",
+            Why: "ASP.NET Core already runs the request on a pool thread. `await Task.Run(...)` adds a thread hop, takes a second thread per request under load, and is how agents make synchronous code look asynchronous.",
+            Bad: """
+                 public async Task<IActionResult> Get() => Ok(await Task.Run(() => repository.Load()));
+                 """,
+            Good: """
+                  public async Task<IActionResult> Get() => Ok(await repository.LoadAsync(HttpContext.RequestAborted));
+                  """,
+            Fix: [
+                "Call the method directly: `Work()`, or `await WorkAsync(cancellationToken)` where an async form exists.",
+            ],
+            Silent: "`Task.Run` outside controllers and page models, and inside lambdas or local functions there."),
+        new(
+            Id: "WD3001",
+            OldId: "AL1701",
+            Name: "SystemClockRead",
+            Category: "HiddenState",
+            Level: Level.Warning,
+            Title: "Read the time from TimeProvider",
+            Message: "{0}.{1} reads the system clock, a hidden input; call TimeProvider's {2}()",
+            Catches: "`DateTime.Now`, `DateTime.UtcNow`, `DateTimeOffset.Now` and `DateTimeOffset.UtcNow`, where `System.TimeProvider` exists (.NET 8 and later).",
+            Why: "The clock is an input that no signature shows. A test cannot set it, so tests an agent writes pass today and fail at midnight, at month end or in another time zone. `TimeProvider` makes it a parameter that `FakeTimeProvider` replaces.",
+            Bad: """
+                 var expired = token.ExpiresAt < DateTimeOffset.UtcNow;
+                 """,
+            Good: """
+                  var expired = token.ExpiresAt < timeProvider.GetUtcNow();   // TimeProvider from the constructor
+                  """,
+            Fix: [
+                "Take `TimeProvider` as a constructor parameter (register `TimeProvider.System` in DI) and call `GetUtcNow()` or `GetLocalNow()`.",
+                "Where nothing can be injected, call `TimeProvider.System.GetUtcNow()`. Both return `DateTimeOffset`; take `.UtcDateTime` where a `DateTime` is needed.",
+                "In tests, pass `FakeTimeProvider` from Microsoft.Extensions.TimeProvider.Testing.",
+            ],
+            Silent: "`DateTime.Today`, `Stopwatch`, and code inside a class derived from `TimeProvider`."),
+        new(
+            Id: "WD3002",
+            OldId: "AL1000",
+            Name: "PrimaryConstructorParameterAssigned",
+            Category: "HiddenState",
+            Level: Level.Warning,
+            Title: "Do not assign to a primary constructor parameter",
+            Message: "Primary constructor parameter '{0}' is assigned, which turns it into hidden mutable state",
+            Catches: "`=`, compound assignment, `??=`, `++`, `--` and deconstruction that write a primary constructor parameter of a class, struct or record.",
+            Why: "A written primary constructor parameter is a mutable field that its declaration does not show: every member sees the changed value. Agents use the parameter as a counter or a cache because it is in scope.",
+            Bad: """
+                 sealed class Counter(int start) { public int Next() => ++start; }
+                 """,
+            Good: """
+                  sealed record Counter(int Value) { public Counter Next() => this with { Value = Value + 1 }; }
+                  """,
+            Fix: [
+                "Return a new instance instead of changing state, as in the good example.",
+                "Where state has to change, declare a field from the parameter, `private int _current = start;`, and write the field.",
+            ],
+            Silent: "Parameters of ordinary constructors and methods."),
+        new(
+            Id: "WD4001",
+            OldId: "AL1506",
+            Name: "CoverageExclusionWithoutJustification",
+            Category: "Honesty",
+            Level: Level.Warning,
+            Title: "Justify an [ExcludeFromCodeCoverage] that hides branches",
+            Message: "[ExcludeFromCodeCoverage] on '{0}' hides branches from coverage without a Justification",
+            Catches: "`[ExcludeFromCodeCoverage]` without `Justification` on a type, method or property that contains `if`, `switch`, a loop or a `catch`.",
+            Why: "Asked to raise coverage, an agent can exclude the code instead of testing it, and the number goes up. A Justification puts the reason in the source, where a reviewer reads it.",
+            Bad: """
+                 [ExcludeFromCodeCoverage]
+                 public static decimal Discount(Order order) { if (order.Total > 100) return 0.1m; return 0; }
+                 """,
+            Good: """
+                  [ExcludeFromCodeCoverage(Justification = "Entry point; the process exits before a test could observe it.")]
+                  public static int Main(string[] args) { ... }
+                  """,
+            Fix: [
+                "Write a test that runs the branches, then remove the attribute.",
+                "If no test can run the code, add `Justification = \"why no test can run it\"`.",
+            ],
+            Silent: "Members without branches and generated code."),
+        new(
+            Id: "WD4002",
+            OldId: "",
+            Name: "SuppressionWithoutReason",
+            Category: "Honesty",
+            Level: Level.Warning,
+            Title: "Give a suppression its reason",
+            Message: "{0} is suppressed without a reason; fix the code, or say on the line why the rule is wrong here",
+            Catches: "`#pragma warning disable` without a comment on the same line, and `[SuppressMessage]` or `[UnconditionalSuppressMessage]` without `Justification`.",
+            Why: "Suppressing is the cheapest way for an agent to get a clean build, and it hides the defect from every later run. A reason on the line makes the choice reviewable, and writing it often shows that fixing the code is cheaper.",
+            Bad: """
+                 #pragma warning disable CA2000
+                 """,
+            Good: """
+                  #pragma warning disable CA2000 // the reader takes ownership of the stream and disposes it
+                  """,
+            Fix: [
+                "Fix the code the warning is about; `ward explain <ID>` has the fix for Ward's rules.",
+                "If the rule is wrong for this line, add the reason: `#pragma warning disable ID // reason`, or `Justification = \"reason\"`.",
+                "If the rule is wrong for the whole project, set its severity in `.editorconfig` with a comment above the key.",
+            ],
+            Silent: "`#pragma warning restore`, a disable with a comment, and generated code."),
+        new(
+            Id: "WD5001",
+            OldId: "AL1306",
+            Name: "SqlInterpolation",
+            Category: "Security",
+            Level: Level.Warning,
+            Title: "Pass SQL values as parameters",
+            Message: "An interpolated string is assigned to CommandText; pass its values as parameters",
+            Catches: "An interpolated string with a hole that is not a constant, assigned to `CommandText` of a `DbCommand` or `IDbCommand`.",
+            Why: "Agents build SQL with `$\"...{value}...\"` because it reads well. Each hole is an injection point, and a value with a quote breaks the statement.",
+            Bad: """
+                 command.CommandText = $"SELECT id FROM users WHERE name = '{name}'";
+                 """,
+            Good: """
+                  command.CommandText = "SELECT id FROM users WHERE name = @name";
+                  command.Parameters.AddWithValue("@name", name);
+                  """,
+            Fix: [
+                "Replace each hole with a placeholder (`@name`, `$1`).",
+                "Add each value to `command.Parameters`.",
+                "A table or column name cannot be a parameter: choose it from a fixed list in code, not from input.",
+            ],
+            Silent: "Holes that are constants, and strings built elsewhere and assigned as a variable."),
+        // `ward new` inserts a rule above this line.
+    ];
+
+    public static readonly Dropped[] Dropped = [
+        new(["AL1001", "AL1002", "AL1003", "AL1004", "AL1006", "AL1007", "AL1008"],
+            "Rare in code agents write, or the compiler has it (CS0020 for an integer constant divided by zero). Span comparison and IXmlSerializable are niche."),
+        new(["AL1005", "AL1010", "AL1011", "AL1012", "AL1703"],
+            "Naming or cosmetic: no defect behind it; off by default in ANcpLua.Analyzers since 3.2."),
+        new(["AL1009", "AL1301", "AL1302", "AL1303"],
+            "Lock choice: rare in code agents write, and AL1009 was a performance preference (off since 3.2). Can come back if agent code shows `lock (this)`."),
+        new(["AL1100", "AL1101", "AL1102", "AL1103", "AL1104"],
+            "ASP.NET Core form binding: framework-specific; the framework reports most of these at startup."),
+        new(["AL1105", "AL1106", "AL1107", "AL1108"],
+            "Aspire service defaults: depend on the deployment, which the code does not show (off since 3.2)."),
+        new(["AL1200", "AL1201", "AL1202", "AL1203", "AL1204", "AL1205", "AL1206", "AL1207", "AL1208", "AL1209", "AL1210", "AL1211", "AL1212", "AL1213", "AL1214", "AL1215", "AL1216", "AL1217", "AL1218", "AL1219", "AL1220"],
+            "Equivalent rewrites onto ANcpLua.Roslyn.Utilities helpers: meaningful only inside Roslyn-author repositories; off since 3.2."),
+        new(["AL1307"],
+            "`_ = task` states the intent the rule questioned, and CS4014 reports an un-awaited call in async code."),
+        new(["AL1308"],
+            "Noise in nami: its inspection review (docs/inspection-review.md) kept both findings as correct `Parse` calls on validated input."),
+        new(["AL1311", "AL1312", "AL1314"],
+            "Depend on intent the code does not show (when a query runs, who opened the transaction, which rounding mode); off since 3.2."),
+        new(["AL1313"],
+            "CA2016 owns a call that passes no token; nami's inspection review kept the one finding there (`CancellationToken.None` on purpose)."),
+        new(["AL1400", "AL1401", "AL1402", "AL1403", "AL1404", "AL1405"],
+            "Attributes of the ANcpLua AOT test convention, not code agents write in general."),
+        new(["AL1406"],
+            "`dynamic` is rare in current agent-written C#; no finding in the five repositories measured for ANcpLua.Analyzers 3.2."),
+        new(["AL1407", "AL1408", "AL1409"],
+            "The .NET SDK's trim and AOT analyzers own these where a project sets `IsAotCompatible`."),
+        new(["AL1500"],
+            "Exhaustive matching over closed hierarchies: C# 15 checks switch expressions over closed types and unions itself, and ancplua-fprog's FP0501 and FP0502 cover switch statements in a functional core. A candidate for a later Ward rule once a measurement shows what both miss."),
+        new(["AL1501", "AL1502", "AL1503", "AL1504", "AL1505"],
+            "Roslyn-author and DuckDB rules: specific to generator code (AL1504 and AL1505 were already removed before b457a07)."),
+        new(["AL1600", "AL1601", "AL1602", "AL1603", "AL1604", "AL1605", "AL1606"],
+            "MSBuild and docs conventions of the ANcpLua repositories (Version.props, analyzer release files), not code agents write in general."),
+        new(["AL1700"],
+            "IDE0320 (make anonymous function static) in the .NET SDK's code-style analyzers covers it (present in SDK 11.0.101, checked 2026-12-11)."),
+        new(["AL1702"],
+            "Moving off Newtonsoft.Json is a migration, not a text edit; a banned-symbols list owns it."),
+    ];
+
+    public static Rule? Find(string id) {
+        foreach (var rule in Rules) {
+            if (string.Equals(rule.Id, id, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(rule.OldId, id, StringComparison.OrdinalIgnoreCase)) {
+                return rule;
+            }
+        }
+
+        return null;
+    }
+
+    public static Dropped? FindDropped(string id) {
+        foreach (var dropped in Dropped) {
+            foreach (var old in dropped.OldIds) {
+                if (string.Equals(old, id, StringComparison.OrdinalIgnoreCase)) {
+                    return dropped;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    public static string HelpLink(string id) => $"{Repository}/blob/main/docs/rules/{id}.md";
+}

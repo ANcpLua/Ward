@@ -1,0 +1,11 @@
+<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The compiler inside .NET SDK 11.0.101 is Roslyn 5.12.0 (csc.deps.json, 2026-12-11). An analyzer
+         compiled against a newer Microsoft.CodeAnalysis fails to load in that compiler (CS9057). -->
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="5.12.0" />
+  </ItemGroup>
+</Project>

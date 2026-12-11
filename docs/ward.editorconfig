@@ -1,0 +1,45 @@
+# Ward rules at their default severity. Written by `ward gen` from src/Ward.Cli/Catalog.cs.
+# Copy a key into a repository's .editorconfig to change it there, with a comment that says why.
+is_global = true
+
+# WD1001 Do not swallow an exception in a catch-all. Fix: Catch the type the code expects (`FormatException`, `IOException`, `HttpRequestException`) instead of `Exception`.
+dotnet_diagnostic.WD1001.severity = warning
+
+# WD1002 Give a thrown exception a message. Fix: Pass a message that names the value and what was expected: `$"Order {order.Id} has no lines"`.
+dotnet_diagnostic.WD1002.severity = warning
+
+# WD1003 Implement the member instead of throwing NotImplementedException. Fix: Write the implementation.
+dotnet_diagnostic.WD1003.severity = warning
+
+# WD1004 Do not send exception details to the client. Fix: Log the exception: `logger.LogError(ex, "Saving order {OrderId} failed", id);`.
+dotnet_diagnostic.WD1004.severity = warning
+
+# WD1101 Do not drop a result value. Fix: Assign the result and handle the failure: return it, match it, or map it into the caller's result.
+dotnet_diagnostic.WD1101.severity = warning
+
+# WD2001 Return Task from an async method. Fix: Change `void` to `Task`.
+dotnet_diagnostic.WD2001.severity = warning
+
+# WD2002 Await instead of blocking in async code. Fix: `task.Result`, `task.Wait()` and `task.GetAwaiter().GetResult()` become `await task`.
+dotnet_diagnostic.WD2002.severity = warning
+
+# WD2003 Dispose an IAsyncDisposable with await using. Fix: Write `await using` in place of `using`.
+dotnet_diagnostic.WD2003.severity = warning
+
+# WD2004 Do not wrap request work in Task.Run. Fix: Call the method directly: `Work()`, or `await WorkAsync(cancellationToken)` where an async form exists.
+dotnet_diagnostic.WD2004.severity = warning
+
+# WD3001 Read the time from TimeProvider. Fix: Take `TimeProvider` as a constructor parameter (register `TimeProvider.System` in DI) and call `GetUtcNow()` or `GetLocalNow()`.
+dotnet_diagnostic.WD3001.severity = warning
+
+# WD3002 Do not assign to a primary constructor parameter. Fix: Return a new instance instead of changing state, as in the good example.
+dotnet_diagnostic.WD3002.severity = warning
+
+# WD4001 Justify an [ExcludeFromCodeCoverage] that hides branches. Fix: Write a test that runs the branches, then remove the attribute.
+dotnet_diagnostic.WD4001.severity = warning
+
+# WD4002 Give a suppression its reason. Fix: Fix the code the warning is about; `ward explain <ID>` has the fix for Ward's rules.
+dotnet_diagnostic.WD4002.severity = warning
+
+# WD5001 Pass SQL values as parameters. Fix: Replace each hole with a placeholder (`@name`, `$1`).
+dotnet_diagnostic.WD5001.severity = warning

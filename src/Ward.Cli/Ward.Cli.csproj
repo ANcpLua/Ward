@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>ward</ToolCommandName>
+    <PackageId>ANcpLua.Ward.Cli</PackageId>
+    <AssemblyName>ward</AssemblyName>
+    <RootNamespace>Ward.Cli</RootNamespace>
+    <Description>`ward`: the rules of the ANcpLua.Ward analyzers for coding agents. `ward brief` before writing code, `dotnet build | ward why` after it, `ward explain WD2002` for one rule.</Description>
+    <PackageTags>analyzers;roslyn;agents;claude;cli</PackageTags>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+</Project>
