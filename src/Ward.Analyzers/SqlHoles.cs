@@ -89,28 +89,133 @@ internal static class SqlHoles {
             return true;
         }
 
-        if (symbol is IMethodSymbol method &&
-            (method.Name.IndexOf("Quote", StringComparison.Ordinal) >= 0 || method.Name.IndexOf("Escape", StringComparison.Ordinal) >= 0)) {
-            return true;
-        }
-
         while (expression is ParenthesizedExpressionSyntax parenthesized) {
             expression = parenthesized.Expression;
         }
 
-        return model.GetOperation(expression, cancellationToken) is (IConditionalOperation or ISwitchExpressionOperation) and var choice &&
-               IsConstantChoice(choice);
+        return model.GetOperation(expression, cancellationToken) is { } operation &&
+               IsFixedText(operation, new Scope(model, model.GetEnclosingSymbol(expression.SpanStart, cancellationToken)?.ContainingType, null, cancellationToken), 0);
     }
 
-    private static bool IsConstantChoice(IOperation? operation) => operation switch {
-        null => false,
-        { ConstantValue.HasValue: true } => true,
-        IConversionOperation conversion => IsConstantChoice(conversion.Operand),
-        IThrowOperation => true,
-        IConditionalOperation conditional => IsConstantChoice(conditional.WhenTrue) && IsConstantChoice(conditional.WhenFalse),
-        ISwitchExpressionOperation choice => choice.Arms.All(static arm => IsConstantChoice(arm.Value)),
-        _ => false,
-    };
+    /// <summary>Where <see cref="IsFixedText"/> looks: the file's model, the type the hole is in, and the in-file helper being read, if any.</summary>
+    private readonly struct Scope(SemanticModel model, INamedTypeSymbol? type, IMethodSymbol? helper, CancellationToken cancellationToken) {
+        public SemanticModel Model { get; } = model;
+        public INamedTypeSymbol? Type { get; } = type;
+        public IMethodSymbol? Helper { get; } = helper;
+        public CancellationToken CancellationToken { get; } = cancellationToken;
+    }
+
+    private const int MaxDepth = 4;
+
+    /// <summary>
+    /// Whether the text comes only from code: constants and `+`, interpolation, `?:` or `switch` over them
+    /// (a condition only chooses). Outside a helper also a static member, a Quote/Escape call, a local
+    /// never written after its declaration whose initializer qualifies (nami's StoreScan: `var source =
+    /// Quote(schema) + "." + Quote(table)`), and a call to an in-file helper with constant arguments (nami's
+    /// `{At("metric_points")}`, 2026-12-11). Inside that helper only its parameters, constants and static
+    /// readonly fields count, so a helper that reads anything else keeps the hole reported.
+    /// </summary>
+    private static bool IsFixedText(IOperation operation, Scope scope, int depth) {
+        switch (operation) {
+            case { ConstantValue.HasValue: true }:
+            case IThrowOperation:
+            case IFieldReferenceOperation { Field: { IsStatic: true, IsReadOnly: true } }:
+                return true;
+            case IConversionOperation conversion:
+                return IsFixedText(conversion.Operand, scope, depth);
+            case IBinaryOperation { OperatorKind: BinaryOperatorKind.Add } concatenation:
+                return IsFixedText(concatenation.LeftOperand, scope, depth) && IsFixedText(concatenation.RightOperand, scope, depth);
+            case IInterpolatedStringOperation interpolated:
+                foreach (var part in interpolated.Parts) {
+                    if (part is IInterpolationOperation hole && !IsFixedText(hole.Expression, scope, depth)) {
+                        return false;
+                    }
+                }
+
+                return true;
+            case IConditionalOperation conditional:
+                return conditional.WhenFalse is not null && IsFixedText(conditional.WhenTrue, scope, depth) && IsFixedText(conditional.WhenFalse, scope, depth);
+            case ISwitchExpressionOperation choice:
+                return choice.Arms.All(arm => IsFixedText(arm.Value, scope, depth));
+            case IParameterReferenceOperation parameter:
+                return scope.Helper is not null && SymbolEqualityComparer.Default.Equals(parameter.Parameter.ContainingSymbol, scope.Helper);
+        }
+
+        if (scope.Helper is not null || depth >= MaxDepth) {
+            return false;
+        }
+
+        return operation switch {
+            IFieldReferenceOperation { Field.IsStatic: true } or IPropertyReferenceOperation { Property.IsStatic: true } => true,
+            IInvocationOperation invocation => IsSanitizer(invocation.TargetMethod) || IsFixedHelperCall(invocation, scope, depth),
+            ILocalReferenceOperation local => IsFixedLocal(local.Local, scope, depth),
+            _ => false,
+        };
+    }
+
+    private static bool IsSanitizer(IMethodSymbol method) =>
+        method.Name.IndexOf("Quote", StringComparison.Ordinal) >= 0 || method.Name.IndexOf("Escape", StringComparison.Ordinal) >= 0;
+
+    // A local function, or a private or static method of the same type, declared in this file, called with
+    // constant arguments only; its returned expression must be fixed text over its parameters.
+    private static bool IsFixedHelperCall(IInvocationOperation invocation, Scope scope, int depth) {
+        var helper = invocation.TargetMethod;
+        if (!invocation.Arguments.All(static argument => argument.Value.ConstantValue.HasValue) ||
+            helper.DeclaringSyntaxReferences.Length != 1 ||
+            helper.DeclaringSyntaxReferences[0].SyntaxTree != scope.Model.SyntaxTree ||
+            !(helper.MethodKind == MethodKind.LocalFunction ||
+              (helper.MethodKind == MethodKind.Ordinary && (helper.DeclaredAccessibility == Accessibility.Private || helper.IsStatic) &&
+               !helper.IsVirtual && !helper.IsOverride && !helper.IsAbstract &&
+               SymbolEqualityComparer.Default.Equals(helper.ContainingType, scope.Type)))) {
+            return false;
+        }
+
+        var returned = helper.DeclaringSyntaxReferences[0].GetSyntax(scope.CancellationToken) switch {
+            LocalFunctionStatementSyntax local => ReturnedExpression(local.ExpressionBody, local.Body),
+            MethodDeclarationSyntax method => ReturnedExpression(method.ExpressionBody, method.Body),
+            _ => null,
+        };
+        return returned is not null &&
+               scope.Model.GetOperation(returned, scope.CancellationToken) is { } operation &&
+               IsFixedText(operation, new Scope(scope.Model, scope.Type, helper, scope.CancellationToken), depth + 1);
+    }
+
+    private static ExpressionSyntax? ReturnedExpression(ArrowExpressionClauseSyntax? arrow, BlockSyntax? body) =>
+        arrow?.Expression ?? (body is { Statements.Count: 1 } && body.Statements[0] is ReturnStatementSyntax { Expression: { } value } ? value : null);
+
+    // A local whose initializer is fixed text and which nothing writes after its declaration.
+    private static bool IsFixedLocal(ILocalSymbol local, Scope scope, int depth) {
+        if (local.DeclaringSyntaxReferences.Length != 1 ||
+            local.DeclaringSyntaxReferences[0].GetSyntax(scope.CancellationToken) is not VariableDeclaratorSyntax { Initializer.Value: { } initializer } declarator ||
+            declarator.SyntaxTree != scope.Model.SyntaxTree ||
+            IsWrittenAgain(declarator, local, scope)) {
+            return false;
+        }
+
+        return scope.Model.GetOperation(initializer, scope.CancellationToken) is { } operation && IsFixedText(operation, scope, depth + 1);
+    }
+
+    private static bool IsWrittenAgain(VariableDeclaratorSyntax declarator, ILocalSymbol local, Scope scope) {
+        var block = declarator.Ancestors().FirstOrDefault(static node => node is BlockSyntax or SwitchSectionSyntax or CompilationUnitSyntax);
+        if (block is null) {
+            return true;
+        }
+
+        foreach (var name in block.DescendantNodes().OfType<IdentifierNameSyntax>()) {
+            if (name.Identifier.ValueText == local.Name &&
+                name.Parent switch {
+                    AssignmentExpressionSyntax assignment => assignment.Left == name,
+                    ArgumentSyntax argument => !argument.RefKindKeyword.IsKind(SyntaxKind.None),
+                    PrefixUnaryExpressionSyntax or PostfixUnaryExpressionSyntax or RefExpressionSyntax => true,
+                    _ => false,
+                } &&
+                SymbolEqualityComparer.Default.Equals(scope.Model.GetSymbolInfo(name, scope.CancellationToken).Symbol, local)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static bool IsDbCommand(ITypeSymbol type) {
         for (var current = type; current is not null; current = current.BaseType) {

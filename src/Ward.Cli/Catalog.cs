@@ -378,7 +378,7 @@ internal static class Catalog {
                 "Add each value to `command.Parameters`.",
                 "A table or column name cannot be a parameter: choose it from a fixed list in code, not from input.",
             ],
-            Silent: "Holes outside value position, where a parameter cannot stand (`FROM {table}`, `\"{column}\"`, `{alias}.id`, `SET search_path = {schema}`), which are WD5002's; holes that are not strings (`LIMIT {limit}`), constants, static members (SQL shape decided in code, such as a generated column list), calls to a `Quote…` or `Escape…` method, a `switch` or `?:` whose every result is a constant, and SQL built elsewhere and assigned as a variable."),
+            Silent: "Holes outside value position, where a parameter cannot stand (`FROM {table}`, `\"{column}\"`, `{alias}.id`, `SET search_path = {schema}`), which are WD5002's; holes that are not strings (`LIMIT {limit}`), constants, static members (SQL shape decided in code, such as a generated column list), calls to a `Quote…` or `Escape…` method, a `switch` or `?:` whose every result is a constant, an in-file helper called with constants and a local fixed in code (both as WD5002 says), and SQL built elsewhere and assigned as a variable."),
         new(
             Id: "WD5002",
             OldId: "",
@@ -402,7 +402,7 @@ internal static class Catalog {
                 "Or choose it from names fixed in code, in the hole itself: `{sort switch { \"date\" => \"created_at\", _ => \"name\" }}`, or a `const` or `static readonly` name.",
                 "For a PostgreSQL setting, pass the value as a parameter through `SELECT set_config('search_path', @tenant, false)` instead of `SET`.",
             ],
-            Silent: "Holes in value position, which are WD5001's; holes that are not strings (`LIMIT {limit}`); constants; static members (SQL shape decided in code, such as a generated column list); calls to a `Quote…` or `Escape…` method; a `switch` or `?:` whose every result is a constant; and SQL built elsewhere and assigned as a variable."),
+            Silent: "Holes in value position, which are WD5001's; holes that are not strings (`LIMIT {limit}`); constants; static members (SQL shape decided in code, such as a generated column list); calls to a `Quote…` or `Escape…` method; a `switch` or `?:` whose every result is a constant; a call with constant arguments to a local function, or a private or static method of the same type in the same file, whose returned text interpolates only its parameters, constants and static readonly fields (`{At(\"metric_points\")}`); a local that nothing writes after an initializer of these kinds (`var source = Quote(schema) + \".\" + Quote(table);`); and SQL built elsewhere and assigned as a variable."),
         // `ward new` inserts a rule above this line.
     ];
 

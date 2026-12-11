@@ -83,7 +83,7 @@ before it packs.
 `tests/Ward.Tests` came in 0.1.1, after a debunk of 0.1.0 on 2026-12-11 found what neither the build nor
 `gen --check` shows: WD2001's and WD2003's fixes did not compile in some places they were reported
 (CS0738, CS1996), `ward why "<line>"` waited on an open stdin, `ward check` exited 0 when Ward never ran,
-and an emptied or unregistered analyzer passed the gate. The suite (133 tests on 2026-12-11, about 2 s):
+and an emptied or unregistered analyzer passed the gate. The suite (141 tests on 2026-12-11, about 2 s):
 
 - Rules: `Compiler` compiles a case against the test host's .NET runtime, fails the test when the case
   itself does not compile, and runs every `[DiagnosticAnalyzer]` type in Ward.Analyzers.dll. For a rule

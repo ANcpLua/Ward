@@ -60,6 +60,132 @@ public sealed class SqlInterpolationTests(TestContext testContext) {
         Assert.Contains("'name'", Assert.ContainsSingle(findings.Only("WD5001")).GetMessage(CultureInfo.InvariantCulture));
     }
 
+    private static readonly Dictionary<string, string> s_inCode = new(StringComparer.Ordinal) {
+        // nami's DuckDbStore.MetricObservations.cs:94 on 2026-12-11: a local function over a constant and
+        // its parameter, called with literals only.
+        ["NamiAt"] = """
+            using System.Data.Common;
+
+            public static class Store {
+                private const string ProjectionKeys = "temp.main.metric_projection_keys";
+
+                public static void Prune(DbCommand command, bool batch) {
+                    string At(string table) => batch
+                        ? $"EXISTS (SELECT 1 FROM {ProjectionKeys} k WHERE k.project_id = {table}.project_id " +
+                          $"AND k.series_id = {table}.series_id AND k.time_unix_nano = {table}.time_unix_nano)"
+                        : $"{table}.project_id = $1 AND {table}.series_id = $2 AND {table}.time_unix_nano = $3";
+
+                    command.CommandText = $"SELECT * FROM metric_points WHERE {At("metric_points")}";
+                    command.CommandText = $"DELETE FROM metric_observations o WHERE {At("o")} AND o.id = $4";
+                }
+            }
+            """,
+        ["PrivateStaticHelper"] = """
+            using System.Data.Common;
+
+            public static class Store {
+                private static readonly string Schema = "app";
+                private static string Present(string column) => $"{Schema}.{column} IS NOT NULL";
+
+                public static void Run(DbCommand command) => command.CommandText = $"SELECT id FROM users WHERE {Present("name")}";
+            }
+            """,
+        // nami's StoreScan.cs:46-51: quoted names held in a local first.
+        ["NamiStoreScan"] = """
+            using System.Data.Common;
+
+            public static class Scan {
+                public static void Run(DbCommand command, string schema, string table, string column) {
+                    var source = Quote(schema) + "." + Quote(table);
+                    command.CommandText = $"SELECT {Quote(column)} FROM {source} WHERE {Quote(column)} IS NOT NULL";
+                }
+
+                private static string Quote(string identifier) => "\"" + identifier.Replace("\"", "\"\"") + "\"";
+            }
+            """,
+    };
+
+    private static readonly Dictionary<string, string> s_fromInput = new(StringComparer.Ordinal) {
+        ["HelperWithInputArgument"] = """
+            using System.Data.Common;
+
+            public static class Store {
+                private const string ProjectionKeys = "temp.main.metric_projection_keys";
+
+                public static void Prune(DbCommand command, string table) {
+                    string At(string name) => $"EXISTS (SELECT 1 FROM {ProjectionKeys} k WHERE k.project_id = {name}.project_id)";
+
+                    command.CommandText = $"SELECT * FROM metric_points WHERE {At(table)}";
+                }
+            }
+            """,
+        ["HelperReadingAField"] = """
+            using System.Data.Common;
+
+            public sealed class Store(string filter) {
+                private readonly string _filter = filter;
+                private string Where(string column) => $"{column} = {_filter}";
+
+                public void Run(DbCommand command) => command.CommandText = $"SELECT id FROM users WHERE {Where("name")}";
+            }
+            """,
+        ["HelperReadingAMutableStatic"] = """
+            using System.Data.Common;
+
+            public static class Store {
+                public static string Filter = "";
+                private static string Where(string column) => $"{column} = {Filter}";
+
+                public static void Run(DbCommand command) => command.CommandText = $"SELECT id FROM users WHERE {Where("name")}";
+            }
+            """,
+        ["LocalWrittenAgain"] = """
+            using System.Data.Common;
+
+            public static class Scan {
+                public static void Run(DbCommand command, string table) {
+                    var source = Quote(table);
+                    source = table;
+                    command.CommandText = $"SELECT id FROM {source}";
+                }
+
+                private static string Quote(string identifier) => "\"" + identifier.Replace("\"", "\"\"") + "\"";
+            }
+            """,
+        ["LocalFromInput"] = """
+            using System.Data.Common;
+
+            public static class Scan {
+                public static void Run(DbCommand command, string schema, string table) {
+                    var source = schema + "." + table;
+                    command.CommandText = $"SELECT id FROM {source}";
+                }
+            }
+            """,
+    };
+
+    [TestMethod]
+    [DataRow("NamiAt")]
+    [DataRow("PrivateStaticHelper")]
+    [DataRow("NamiStoreScan")]
+    public async Task TextAHelperOrLocalFixesInCodeIsNotReported(string name) {
+        var findings = await Compiler.FindingsAsync(s_inCode[name], testContext.CancellationToken);
+
+        Assert.IsEmpty(findings.Where(static finding => finding.Id is "WD5001" or "WD5002"), string.Join('\n', findings));
+    }
+
+    [TestMethod]
+    [DataRow("HelperWithInputArgument")]
+    [DataRow("HelperReadingAField")]
+    [DataRow("HelperReadingAMutableStatic")]
+    [DataRow("LocalWrittenAgain")]
+    [DataRow("LocalFromInput")]
+    public async Task TextAHelperOrLocalTakesFromInputIsReported(string name) {
+        var findings = await Compiler.FindingsAsync(s_fromInput[name], testContext.CancellationToken);
+
+        Assert.ContainsSingle(findings.Only("WD5002"));
+    }
+
     // WD5002's fix steps produce these; each must leave the rules silent.
     [TestMethod]
     [DataRow("SET search_path = {Schema}")]
