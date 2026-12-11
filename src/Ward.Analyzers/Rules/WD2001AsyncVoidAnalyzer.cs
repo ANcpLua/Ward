@@ -29,7 +29,9 @@ public sealed class WD2001AsyncVoidAnalyzer : WardAnalyzer {
         if (!method.Modifiers.Any(SyntaxKind.AsyncKeyword) ||
             method.ReturnType is not PredefinedTypeSyntax { Keyword.RawKind: (int)SyntaxKind.VoidKeyword } ||
             context.SemanticModel.GetDeclaredSymbol(method, context.CancellationToken) is not { } symbol ||
-            IsEventHandler(symbol, context.SemanticModel.Compilation)) {
+            IsEventHandler(symbol, context.SemanticModel.Compilation) ||
+            SignatureIsFixed(symbol) ||
+            IsVoidDelegateTarget(method, symbol, context.SemanticModel, context.CancellationToken)) {
             return;
         }
 
@@ -41,4 +43,54 @@ public sealed class WD2001AsyncVoidAnalyzer : WardAnalyzer {
         method.Parameters[0].Type.SpecialType == SpecialType.System_Object &&
         compilation.GetTypeByMetadataName("System.EventArgs") is { } eventArgs &&
         SyntaxFacts.InheritsFrom(method.Parameters[1].Type, eventArgs);
+
+    // An override or an interface implementation takes its return type from the base or the interface,
+    // so the fix (`void` to `Task`) does not compile there: CS0508, CS0738, CS9334. The 2026-12-11 debunk
+    // applied it to `ICommand.Execute`.
+    private static bool SignatureIsFixed(IMethodSymbol method) {
+        if (method.IsOverride || method.ExplicitInterfaceImplementations.Length > 0) {
+            return true;
+        }
+
+        var type = method.ContainingType;
+        foreach (var contract in type.AllInterfaces) {
+            foreach (var member in contract.GetMembers(method.Name)) {
+                if (SymbolEqualityComparer.Default.Equals(type.FindImplementationForInterfaceMember(member), method)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    // `new Timer(OnTick)`, `button.Clicked += OnClicked` with an Action: the method group converts to a
+    // delegate that returns void, and with `Task` it no longer does (CS0407). Looked up in the type
+    // declaration of this file, which holds such a reference for a private method.
+    private static bool IsVoidDelegateTarget(MethodDeclarationSyntax method, IMethodSymbol symbol, SemanticModel model, CancellationToken cancellationToken) {
+        var scope = method.Parent;
+        while (scope?.Parent is TypeDeclarationSyntax outer) {
+            scope = outer;
+        }
+
+        if (scope is null) {
+            return false;
+        }
+
+        foreach (var name in scope.DescendantNodes().OfType<IdentifierNameSyntax>()) {
+            if (name.Identifier.ValueText != symbol.Name) {
+                continue;
+            }
+
+            SyntaxNode reference = name.Parent is MemberAccessExpressionSyntax access && access.Name == name ? access : name;
+            if (model.GetOperation(reference, cancellationToken) is IMethodReferenceOperation { Parent: IDelegateCreationOperation creation } target &&
+                SymbolEqualityComparer.Default.Equals(target.Method.OriginalDefinition, symbol) &&
+                creation.Type is INamedTypeSymbol { DelegateInvokeMethod.ReturnsVoid: true } &&
+                creation.Parent is not IConversionOperation { Type.SpecialType: SpecialType.System_Delegate or SpecialType.System_MulticastDelegate }) {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }

@@ -19,7 +19,8 @@ public sealed class WD2003AwaitUsingAnalyzer : WardAnalyzer {
         var declaration = (LocalDeclarationStatementSyntax)context.Node;
         if (declaration.UsingKeyword.IsKind(SyntaxKind.None) ||
             declaration.AwaitKeyword.IsKind(SyntaxKind.AwaitKeyword) ||
-            !SyntaxFacts.IsInAsyncCode(declaration)) {
+            !SyntaxFacts.IsInAsyncCode(declaration) ||
+            !SyntaxFacts.CanAwaitAt(declaration)) {
             return;
         }
 
@@ -31,7 +32,7 @@ public sealed class WD2003AwaitUsingAnalyzer : WardAnalyzer {
 
     private static void AnalyzeStatement(SyntaxNodeAnalysisContext context, INamedTypeSymbol asyncDisposable) {
         var statement = (UsingStatementSyntax)context.Node;
-        if (statement.AwaitKeyword.IsKind(SyntaxKind.AwaitKeyword) || !SyntaxFacts.IsInAsyncCode(statement)) {
+        if (statement.AwaitKeyword.IsKind(SyntaxKind.AwaitKeyword) || !SyntaxFacts.IsInAsyncCode(statement) || !SyntaxFacts.CanAwaitAt(statement)) {
             return;
         }
 

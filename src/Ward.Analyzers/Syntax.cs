@@ -21,6 +21,37 @@ internal static class SyntaxFacts {
         return false;
     }
 
+    /// <summary>
+    /// Whether an `await` compiles at the node, given that it is in async code: not in the body of a
+    /// `lock` of the same function (CS1996) and not in an unsafe context (CS4004). The 2026-12-11 debunk
+    /// applied WD2003's fix, `await using`, inside a `lock` and got CS1996.
+    /// </summary>
+    public static bool CanAwaitAt(SyntaxNode node) {
+        var sameFunction = true;
+        for (var current = node.Parent; current is not null; current = current.Parent) {
+            switch (current) {
+                case LockStatementSyntax when sameFunction:
+                case UnsafeStatementSyntax:
+                    return false;
+                case LocalFunctionStatementSyntax local:
+                    if (local.Modifiers.Any(SyntaxKind.UnsafeKeyword)) {
+                        return false;
+                    }
+
+                    sameFunction = false;
+                    break;
+                case AnonymousFunctionExpressionSyntax:
+                    // A lock around a lambda does not hold where the lambda awaits; an unsafe block does.
+                    sameFunction = false;
+                    break;
+                case MemberDeclarationSyntax member when member.Modifiers.Any(SyntaxKind.UnsafeKeyword):
+                    return false;
+            }
+        }
+
+        return true;
+    }
+
     private static bool HasAwait(CompilationUnitSyntax unit) {
         foreach (var member in unit.Members) {
             if (member is GlobalStatementSyntax statement) {

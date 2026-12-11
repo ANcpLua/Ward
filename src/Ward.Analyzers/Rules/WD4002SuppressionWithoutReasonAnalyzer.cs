@@ -6,22 +6,30 @@ public sealed class WD4002SuppressionWithoutReasonAnalyzer : WardAnalyzer {
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Descriptors.WD4002];
 
     protected override void Register(AnalysisContext context) {
-        context.RegisterSyntaxTreeAction(AnalyzePragmas);
+        context.RegisterSemanticModelAction(AnalyzePragmas);
         context.RegisterSyntaxNodeAction(AnalyzeAttribute, SyntaxKind.Attribute);
     }
 
-    private static void AnalyzePragmas(SyntaxTreeAnalysisContext context) {
-        var root = context.Tree.GetRoot(context.CancellationToken);
+    private static void AnalyzePragmas(SemanticModelAnalysisContext context) {
+        var root = context.SemanticModel.SyntaxTree.GetRoot(context.CancellationToken);
         if (!root.ContainsDirectives) {
             return;
         }
 
+        HashSet<string>? experimental = null;
         foreach (var trivia in root.DescendantTrivia(descendIntoTrivia: false)) {
             if (!trivia.IsKind(SyntaxKind.PragmaWarningDirectiveTrivia) ||
                 trivia.GetStructure() is not PragmaWarningDirectiveTriviaSyntax pragma ||
                 !pragma.DisableOrRestoreKeyword.IsKind(SyntaxKind.DisableKeyword) ||
-                HasComment(pragma) || OnlyExperimental(pragma)) {
+                HasComment(pragma)) {
                 continue;
+            }
+
+            if (pragma.ErrorCodes.Count > 0) {
+                var used = experimental ??= ExperimentalIdsUsed(root, context.SemanticModel, context.CancellationToken);
+                if (pragma.ErrorCodes.All(code => IsExperimentalOptIn(code.ToString(), used))) {
+                    continue;
+                }
             }
 
             var ids = pragma.ErrorCodes.Count == 0 ? "Every warning" : string.Join(", ", pragma.ErrorCodes.Select(static code => code.ToString()));
@@ -29,20 +37,46 @@ public sealed class WD4002SuppressionWithoutReasonAnalyzer : WardAnalyzer {
         }
     }
 
-    // An ID such as MSTESTEXP or SKEXP0001 opts in to an experimental API; the opt-in is its own reason
-    // (nami's two findings on 2026-12-11).
-    private static bool OnlyExperimental(PragmaWarningDirectiveTriviaSyntax pragma) {
-        if (pragma.ErrorCodes.Count == 0) {
-            return false;
-        }
+    // A disable of an experimental API's ID opts in to that API; the opt-in is its own reason. The ID is
+    // one the file's code uses through `[Experimental("ID")]` (SYSLIB5001, OPENAI001: the 2026-12-11
+    // debunk), or by convention one with EXP in it (MSTESTEXP, SKEXP0001: nami's two findings that day).
+    private static bool IsExperimentalOptIn(string id, HashSet<string> used) =>
+        id.IndexOf("EXP", StringComparison.Ordinal) >= 0 || used.Contains(id);
 
-        foreach (var code in pragma.ErrorCodes) {
-            if (code.ToString().IndexOf("EXP", StringComparison.Ordinal) < 0) {
-                return false;
+    /// <summary>The diagnostic IDs of the `[Experimental]` APIs that the names in this file refer to.</summary>
+    private static HashSet<string> ExperimentalIdsUsed(SyntaxNode root, SemanticModel model, CancellationToken cancellationToken) {
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+        foreach (var name in root.DescendantNodes().OfType<SimpleNameSyntax>()) {
+            var info = model.GetSymbolInfo(name, cancellationToken);
+            if (info.Symbol is { } symbol) {
+                AddExperimentalIds(symbol, ids, seen);
+            }
+
+            foreach (var candidate in info.CandidateSymbols) {
+                AddExperimentalIds(candidate, ids, seen);
             }
         }
 
-        return true;
+        return ids;
+    }
+
+    // [Experimental] sits on the member, a containing type, the module or the assembly, all of which
+    // are on the ContainingSymbol chain. A symbol seen before had its chain read then.
+    private static void AddExperimentalIds(ISymbol symbol, HashSet<string> ids, HashSet<ISymbol> seen) {
+        var current = symbol is IMethodSymbol { ReducedFrom: { } extension } ? extension : symbol.OriginalDefinition;
+        for (; current is not null && seen.Add(current); current = current.ContainingSymbol) {
+            foreach (var attribute in current.GetAttributes()) {
+                if (attribute.AttributeClass is {
+                        Name: "ExperimentalAttribute",
+                        ContainingNamespace: { Name: "CodeAnalysis", ContainingNamespace: { Name: "Diagnostics", ContainingNamespace.Name: "System" } },
+                    } &&
+                    attribute.ConstructorArguments.Length > 0 &&
+                    attribute.ConstructorArguments[0].Value is string id) {
+                    ids.Add(id);
+                }
+            }
+        }
     }
 
     private static bool HasComment(PragmaWarningDirectiveTriviaSyntax pragma) {

@@ -1,3 +1,6 @@
+using System.Text;
+using System.Text.RegularExpressions;
+
 namespace Ward.Rules;
 
 /// <summary>An interpolated string with a variable hole assigned to CommandText. Migrated from AL1306.</summary>
@@ -21,6 +24,7 @@ public sealed class WD5001SqlInterpolationAnalyzer : WardAnalyzer {
         for (var i = 0; i < contents.Count; i++) {
             if (contents[i] is InterpolationSyntax hole &&
                 IsValuePosition(i > 0 ? contents[i - 1] : null, i + 1 < contents.Count ? contents[i + 1] : null) &&
+                !InSetStatement(contents, i) &&
                 context.SemanticModel.GetTypeInfo(hole.Expression, context.CancellationToken).Type?.SpecialType is SpecialType.System_String or SpecialType.System_Object or SpecialType.System_Char &&
                 !context.SemanticModel.GetConstantValue(hole.Expression, context.CancellationToken).HasValue &&
                 !IsStructural(hole.Expression, context.SemanticModel, context.CancellationToken)) {
@@ -52,6 +56,23 @@ public sealed class WD5001SqlInterpolationAnalyzer : WardAnalyzer {
 
         return false;
     }
+
+    // `SET search_path = {schema}`, `SET LOCAL statement_timeout TO '{ms}'`: PostgreSQL and DuckDB take no
+    // parameter in a SET statement, so the fix's placeholder would not run (the 2026-12-11 debunk). The
+    // statement is the text since the last `;`; a T-SQL `SET @name = ...` sets a variable and stays a value.
+    private static bool InSetStatement(SyntaxList<InterpolatedStringContentSyntax> contents, int hole) {
+        var before = new StringBuilder();
+        for (var i = 0; i < hole; i++) {
+            before.Append(contents[i] is InterpolatedStringTextSyntax text ? text.TextToken.ValueText : "?");
+        }
+
+        var statement = before.ToString();
+        return s_setStatement.IsMatch(statement.Substring(statement.LastIndexOf(';') + 1));
+    }
+
+    private static readonly Regex s_setStatement = new(
+        @"^\s*SET\s+(?:(?:LOCAL|SESSION)\s+)?[A-Za-z_][\w.]*\s*(?:=|\bTO\b)\s*'?\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly string[] s_valueMarkers = ["=", "<", ">", " LIKE", " IN (", " IN(", "VALUES (", "VALUES("];
 

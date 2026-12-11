@@ -86,7 +86,7 @@ internal static class Catalog {
                 "Pass a message that names the value and what was expected: `$\"Order {order.Id} has no lines\"`.",
                 "For an argument, use the argument exception's helper or name the parameter: `ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count);` or `throw new ArgumentException(\"must not be empty\", nameof(name));`.",
             ],
-            Silent: "`throw;`, a `new` with any argument, exception types declared in your own source (their constructor picks the message), and the types whose default message is accurate where they are thrown: `NotSupportedException`, `UnreachableException`, `OperationCanceledException`, `TaskCanceledException`. `NotImplementedException` is WD1003's."),
+            Silent: "`throw;`, a `new` with any argument, exception types declared in your own source (their constructor picks the message), and the types whose default message or name says what happened where they are thrown: `NotSupportedException`, `UnreachableException`, `OperationCanceledException`, `TaskCanceledException`, `TimeoutException`. `NotImplementedException` is WD1003's."),
         new(
             Id: "WD1003",
             OldId: "",
@@ -178,7 +178,7 @@ internal static class Catalog {
                 "Await the method at each call site; a caller that cannot await becomes async itself.",
                 "For a lambda, use a loop with `await` (`foreach (var item in items) await SaveAsync(item);`), `Parallel.ForEachAsync`, or an overload that takes `Func<Task>`.",
             ],
-            Silent: "Event handlers and lambdas with `(object, EventArgs)` parameters, async lambdas that return a `Task`, and local functions."),
+            Silent: "Event handlers and lambdas with `(object, EventArgs)` parameters, async lambdas that return a `Task`, and local functions. Also methods whose return type `Task` would not compile: overrides and interface implementations (`ICommand.Execute`), whose base type or interface fixes `void`, and a method the same type passes as a delegate that returns void (`new Timer(OnTick)`, `Clicked += OnClicked` with an `Action`)."),
         new(
             Id: "WD2002",
             OldId: "AL1305",
@@ -219,7 +219,7 @@ internal static class Catalog {
                   await using var connection = new NpgsqlConnection(connectionString);
                   """,
             Fix: ["Write `await using` in place of `using`."],
-            Silent: "Synchronous methods; types that implement only `IDisposable`; types whose `DisposeAsync` is the one inherited from `Stream`, `MemoryStream`, `TextWriter`, `StringWriter` or the `System.Data.Common` base classes, which only calls `Dispose` (a `MemoryStream`, a variable typed `Stream`, a provider that does not override it); and a variable opened with `OpenRead(...)`, which has nothing to flush."),
+            Silent: "Synchronous methods; types that implement only `IDisposable`; types whose `DisposeAsync` is the one inherited from `Stream`, `MemoryStream`, `TextWriter`, `StringWriter` or the `System.Data.Common` base classes, which only calls `Dispose` (a `MemoryStream`, a variable typed `Stream`, a provider that does not override it); a variable opened with `OpenRead(...)`, which has nothing to flush; and a `using` in the body of a `lock` or in an unsafe context, where `await` does not compile."),
         new(
             Id: "WD2004",
             OldId: "AL1109",
@@ -327,7 +327,7 @@ internal static class Catalog {
                 "If the rule is wrong for this line, add the reason: `#pragma warning disable ID // reason`, or `Justification = \"reason\"`.",
                 "If the rule is wrong for the whole project, set its severity in `.editorconfig` with a comment above the key.",
             ],
-            Silent: "`#pragma warning restore`, a disable with a comment, a disable of experimental-API IDs only (`MSTESTEXP`, `SKEXP0001`: the opt-in is the reason), and generated code."),
+            Silent: "`#pragma warning restore`, a disable with a comment, a disable whose IDs all opt in to experimental APIs (the opt-in is the reason): an ID that an API the file uses carries in `[Experimental(\"ID\")]`, such as `SYSLIB5001` or `OPENAI001`, or an ID with `EXP` in it (`MSTESTEXP`, `SKEXP0001`); and generated code."),
         new(
             Id: "WD5001",
             OldId: "AL1306",
@@ -350,7 +350,7 @@ internal static class Catalog {
                 "Add each value to `command.Parameters`.",
                 "A table or column name cannot be a parameter: choose it from a fixed list in code, not from input.",
             ],
-            Silent: "Holes in name position (`FROM {table}`, `\"{column}\"`, `{alias}.id`), holes that are not strings (`LIMIT {limit}`), constants, static members (SQL shape decided in code, such as a generated column list), calls to a `Quote…` or `Escape…` method, and SQL built elsewhere and assigned as a variable."),
+            Silent: "Holes in name position (`FROM {table}`, `\"{column}\"`, `{alias}.id`), a hole in a `SET name = …` or `SET name TO …` statement (`SET search_path = {schema}`), which PostgreSQL and DuckDB do not take as a parameter, holes that are not strings (`LIMIT {limit}`), constants, static members (SQL shape decided in code, such as a generated column list), calls to a `Quote…` or `Escape…` method, and SQL built elsewhere and assigned as a variable."),
         // `ward new` inserts a rule above this line.
     ];
 
