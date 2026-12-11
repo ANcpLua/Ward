@@ -65,11 +65,11 @@ internal static class Descriptors {
     internal static readonly DiagnosticDescriptor WD2001 = new(
         id: "WD2001",
         title: "Return Task from an async method",
-        messageFormat: "'{0}' is async void, so nothing can await it and an exception it throws ends the process (ward explain WD2001)",
+        messageFormat: "{0} is async void, so nothing can await it and an exception it throws ends the process (ward explain WD2001)",
         category: "Async",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "An `async void` method that is not an event handler `(object sender, EventArgs e)`. Fix: Change `void` to `Task`.",
+        description: "An `async void` method that is not an event handler `(object sender, EventArgs e)`, and (new in Ward) an async lambda that becomes a void-returning delegate, such as `items.ForEach(async item => await SaveAsync(item))` or an `Action` parameter. Fix: Change `void` to `Task`.",
         helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD2001.md");
 
     /// <summary>WD2002: Await instead of blocking in async code.</summary>

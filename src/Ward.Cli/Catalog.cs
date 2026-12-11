@@ -164,8 +164,8 @@ internal static class Catalog {
             Category: "Async",
             Level: Level.Warning,
             Title: "Return Task from an async method",
-            Message: "'{0}' is async void, so nothing can await it and an exception it throws ends the process",
-            Catches: "An `async void` method that is not an event handler `(object sender, EventArgs e)`.",
+            Message: "{0} is async void, so nothing can await it and an exception it throws ends the process",
+            Catches: "An `async void` method that is not an event handler `(object sender, EventArgs e)`, and (new in Ward) an async lambda that becomes a void-returning delegate, such as `items.ForEach(async item => await SaveAsync(item))` or an `Action` parameter.",
             Why: "Agents write `async void` when a method just needs to await something. The caller continues before the work ends, a test passes by timing, and an exception skips every `catch` of the caller.",
             Bad: """
                  public async void Save() => await store.WriteAsync(data);
@@ -176,8 +176,9 @@ internal static class Catalog {
             Fix: [
                 "Change `void` to `Task`.",
                 "Await the method at each call site; a caller that cannot await becomes async itself.",
+                "For a lambda, use a loop with `await` (`foreach (var item in items) await SaveAsync(item);`), `Parallel.ForEachAsync`, or an overload that takes `Func<Task>`.",
             ],
-            Silent: "Event handlers with `(object, EventArgs)` parameters, async lambdas and local functions."),
+            Silent: "Event handlers and lambdas with `(object, EventArgs)` parameters, async lambdas that return a `Task`, and local functions."),
         new(
             Id: "WD2002",
             OldId: "AL1305",
