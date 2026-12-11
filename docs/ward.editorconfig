@@ -43,6 +43,3 @@ dotnet_diagnostic.WD4002.severity = warning
 
 # WD5001 Pass SQL values as parameters. Fix: Replace each hole with a placeholder (`@name`, `$1`).
 dotnet_diagnostic.WD5001.severity = warning
-
-# WD4003 Check a missing input value instead of silencing it with !. Fix: Replace `!` with `?? throw new ArgumentException("... has no 'name'")` (or `InvalidOperationException`) that names the missing value.
-dotnet_diagnostic.WD4003.severity = warning

@@ -351,28 +351,6 @@ internal static class Catalog {
                 "A table or column name cannot be a parameter: choose it from a fixed list in code, not from input.",
             ],
             Silent: "Holes in name position (`FROM {table}`, `\"{column}\"`, `{alias}.id`), holes that are not strings (`LIMIT {limit}`), constants, static members (SQL shape decided in code, such as a generated column list), calls to a `Quote…` or `Escape…` method, and SQL built elsewhere and assigned as a variable."),
-        new(
-            Id: "WD4003",
-            OldId: "",
-            Name: "NullForgivingOnCall",
-            Category: "Honesty",
-            Level: Level.Warning,
-            Title: "Check a missing input value instead of silencing it with !",
-            Message: "'{0}' silences the null warning on what {1} returns; if it is null, a NullReferenceException comes later and names nothing",
-            Catches: "The null-forgiving `!` on the result of a lookup into input that returns null for \"missing\": `JsonElement.GetString()`, `Utf8JsonReader.GetString()`, `JsonSerializer.Deserialize…`, `ReadFromJsonAsync`, `GetFromJsonAsync`, `Environment.GetEnvironmentVariable`, `FirstOrDefault`, `SingleOrDefault`, `LastOrDefault`, `ElementAtOrDefault`, `Find`, `GetValueOrDefault`; awaited or not; outside test projects.",
-            Why: "Agents add `!` to make a nullable warning go away. The warning was the one place that said the value can be missing; after `!`, missing input becomes a NullReferenceException somewhere downstream, with no word about which value was missing.",
-            Bad: """
-                 var query = input.GetProperty("query").GetString()!;
-                 """,
-            Good: """
-                  var query = input.GetProperty("query").GetString() ?? throw new ArgumentException("The tool input's 'query' is null.", nameof(input));
-                  """,
-            Fix: [
-                "Replace `!` with `?? throw new ArgumentException(\"... has no 'name'\")` (or `InvalidOperationException`) that names the missing value.",
-                "Where null is a valid answer, handle it: return an error or a default the caller sees.",
-                "Where a check earlier already rules out null, tell the compiler instead: `[NotNullWhen(true)]` on a Try method, or `[MemberNotNull]`.",
-            ],
-            Silent: "`!` on other calls (`Path.GetDirectoryName(fullPath)!`, a parser's value for a required argument), on fields, properties and locals, `null!` and `default!`, and test projects (those that reference MSTest, xUnit, NUnit or TUnit), where a NullReferenceException fails the test at the spot."),
         // `ward new` inserts a rule above this line.
     ];
 

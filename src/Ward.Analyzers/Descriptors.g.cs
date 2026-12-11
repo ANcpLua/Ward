@@ -160,17 +160,6 @@ internal static class Descriptors {
         description: "An interpolated string assigned to `CommandText` of a `DbCommand` or `IDbCommand` with a string hole in value position: inside single quotes (`'{name}'`), or right after `=`, `<`, `>`, `LIKE`, `IN (` or `VALUES (`. Fix: Replace each hole with a placeholder (`@name`, `$1`).",
         helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD5001.md");
 
-    /// <summary>WD4003: Check a missing input value instead of silencing it with !.</summary>
-    internal static readonly DiagnosticDescriptor WD4003 = new(
-        id: "WD4003",
-        title: "Check a missing input value instead of silencing it with !",
-        messageFormat: "'{0}' silences the null warning on what {1} returns; if it is null, a NullReferenceException comes later and names nothing (ward explain WD4003)",
-        category: "Honesty",
-        defaultSeverity: DiagnosticSeverity.Warning,
-        isEnabledByDefault: true,
-        description: "The null-forgiving `!` on the result of a lookup into input that returns null for \"missing\": `JsonElement.GetString()`, `Utf8JsonReader.GetString()`, `JsonSerializer.Deserialize…`, `ReadFromJsonAsync`, `GetFromJsonAsync`, `Environment.GetEnvironmentVariable`, `FirstOrDefault`, `SingleOrDefault`, `LastOrDefault`, `ElementAtOrDefault`, `Find`, `GetValueOrDefault`; awaited or not; outside test projects. Fix: Replace `!` with `?? throw new ArgumentException(\"... has no 'name'\")` (or `InvalidOperationException`) that names the missing value.",
-        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD4003.md");
-
     /// <summary>WD0000: not a rule; `ward check` reads it to tell a clean build from one where Ward did not run.</summary>
     internal static readonly DiagnosticDescriptor WD0000 = new(
         id: "WD0000",

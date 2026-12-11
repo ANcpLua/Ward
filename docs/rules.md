@@ -18,7 +18,6 @@
 | [WD4001](rules/WD4001.md) | warning | Justify an [ExcludeFromCodeCoverage] that hides branches | AL1506 |
 | [WD4002](rules/WD4002.md) | warning | Give a suppression its reason | new |
 | [WD5001](rules/WD5001.md) | warning | Pass SQL values as parameters | AL1306 |
-| [WD4003](rules/WD4003.md) | warning | Check a missing input value instead of silencing it with ! | new |
 
 ## ANcpLua.Analyzers rules that did not come along
 
