@@ -112,7 +112,18 @@ internal static class Generator {
             text.AppendLine();
         }
 
-        text.Length -= Environment.NewLine.Length;
+        // Not a rule: WardProbeAnalyzer reports it once per project when the build sets WardCheck=true.
+        text.AppendLine("    /// <summary>WD0000: not a rule; `ward check` reads it to tell a clean build from one where Ward did not run.</summary>");
+        text.AppendLine("    internal static readonly DiagnosticDescriptor WD0000 = new(");
+        text.AppendLine("        id: \"WD0000\",");
+        text.AppendLine("        title: \"Ward ran\",");
+        text.AppendLine("        messageFormat: \"Ward ran on {0} ({1} files)\",");
+        text.AppendLine("        category: \"Ward\",");
+        text.AppendLine("        defaultSeverity: DiagnosticSeverity.Warning,");
+        text.AppendLine("        isEnabledByDefault: true,");
+        text.AppendLine("        description: \"Reported only when the build sets WardCheck=true, as `ward check` does.\",");
+        text.AppendLine($"        helpLinkUri: \"{Catalog.Repository}#use\",");
+        text.AppendLine("        customTags: WellKnownDiagnosticTags.CompilationEnd);");
         text.AppendLine("}");
         return text.ToString();
     }

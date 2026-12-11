@@ -1,0 +1,7 @@
+<Project>
+  <!-- `ward check` passes -p:WardCheck=true; the analyzers then report WD0000 once per project, so a
+       clean check can be told apart from one where Ward never ran. -->
+  <ItemGroup>
+    <CompilerVisibleProperty Include="WardCheck" />
+  </ItemGroup>
+</Project>

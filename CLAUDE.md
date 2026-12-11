@@ -13,7 +13,9 @@ src/Ward.Cli/Program.cs, Text.cs   the commands: brief, rules, explain, why, che
 src/Ward.Cli/Generator.cs          `ward gen`: writes the files below from the catalog
 src/Ward.Cli/Scaffold.cs           `ward new`: catalog entry with the next free ID + analyzer skeleton
 src/Ward.Analyzers/Rules/          one analyzer per rule, `WD####NameAnalyzer.cs`; finds the code, nothing else
-src/Ward.Analyzers/Descriptors.g.cs   generated: one DiagnosticDescriptor per rule
+src/Ward.Analyzers/Descriptors.g.cs   generated: one DiagnosticDescriptor per rule, plus WD0000 (below)
+src/Ward.Analyzers/WardProbeAnalyzer.cs  WD0000, not a rule: "Ward ran on X (N files)" when WardCheck=true
+src/Ward.Analyzers/buildTransitive/   makes the WardCheck property visible to the analyzers
 docs/rules.md, docs/rules/WD####.md   generated: index with the AL mapping, one page per rule
 docs/ward.editorconfig             generated: every rule at its default severity, with its fix line
 ```
@@ -26,6 +28,13 @@ results, 2xxx async, 3xxx hidden state, 4xxx hiding a problem from the tools, 5x
 Each descriptor's message ends with `(ward explain WD####)`, and the .NET 11 SDK prints the help link
 after it (seen in a build on 2026-12-11), so an agent reading a build line finds the fix either way.
 `ward why` strips both when it groups lines.
+
+`ward check` passes `-p:WardCheck=true`, and the probe reports WD0000 once per project, so a clean
+check says how many projects and files Ward saw. The second feedback agent (2026-12-11) had to plant a
+violation to tell "no findings" from "analyzer not loaded".
+
+RS2008 (release tracking) does not look at `Descriptors.g.cs`, which is marked auto-generated, so the
+project has no AnalyzerReleases files; the catalog and the GitHub release notes are the release record.
 
 The analyzers depend on Microsoft.CodeAnalysis 5.12.0 only, the compiler inside .NET SDK 11.0.101
 (`csc.deps.json`, 2026-12-11). A newer pin would fail to load in that compiler with CS9057. They do not
@@ -67,9 +76,15 @@ prerelease from a local source, and run an agent on the Anthropic API key:
 VITALS_ANTHROPIC_KEY=anthropic-ref-optimize claude-opus --effort medium "<prompt>"
 ```
 
-Ask it to build, read the findings through `ward why` and `ward explain`, fix one or two, and say which
-findings helped, which misled, and what `ward` should say differently. The organization's monthly limit
-had about $88 left on 2026-12-11, so one focused run per question.
+Ask it to build, read the findings through `ward check` and `ward explain`, fix one or two, and say
+which findings helped, which misled, and what `ward` should say differently. The organization's monthly
+limit had about $88 left on 2026-12-11, so one focused run per question; the two runs that day cost
+$0.45 and $0.46 at effort medium (`--output-format json` reports `total_cost_usd`).
+
+Before an agent run, measure: build scratch clones with the analyzer DLL attached through
+`-p:CustomAfterMicrosoftCommonTargets=<file with an Analyzer item>` and count findings per rule. On
+2026-12-11 that took 0.0.1-pre's 143 findings in ErrorOrX, nami, ancplua-fprog and RefTrace to 31 in
+0.0.3-pre (commit messages have the per-rule reasons).
 
 ## Release
 

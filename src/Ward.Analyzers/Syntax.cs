@@ -57,6 +57,17 @@ internal static class SyntaxFacts {
         return "?";
     }
 
+    /// <summary>A test project: it references MSTest, xUnit, NUnit or TUnit.</summary>
+    public static bool IsTestAssembly(Compilation compilation) {
+        foreach (var reference in compilation.ReferencedAssemblyNames) {
+            if (reference.Name is "Microsoft.VisualStudio.TestPlatform.TestFramework" or "MSTest.TestFramework" or "xunit.core" or "xunit.v3.core" or "nunit.framework" or "TUnit.Core") {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static bool InheritsFrom(ITypeSymbol? type, INamedTypeSymbol baseType) {
         for (var current = type; current is not null; current = current.BaseType) {
             if (SymbolEqualityComparer.Default.Equals(current, baseType)) {

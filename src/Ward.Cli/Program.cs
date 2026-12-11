@@ -75,9 +75,11 @@ internal static partial class Program {
     }
 
     private static int Brief() {
-        Console.WriteLine("Ward rules for C# you write (a build reports each as a warning; `ward explain <ID>` has the fix):");
+        Console.WriteLine("Ward rules for C# you write. A build reports each as a warning; `ward explain <ID>` has bad and good code.");
         foreach (var rule in Catalog.Rules) {
-            Console.WriteLine($"- {rule.Id} {rule.Title}. {Text.FirstSentence(rule.Fix[0])}");
+            Console.WriteLine($"- {rule.Id} {rule.Title}");
+            Console.WriteLine($"  reports: {Text.FirstSentence(rule.Catches)}");
+            Console.WriteLine($"  instead: {Text.FirstSentence(rule.Fix[0])}");
         }
 
         return 0;
@@ -136,6 +138,9 @@ internal static partial class Program {
         return Report(lines, skipTests) > 0 ? 1 : 0;
     }
 
+    [GeneratedRegex(@"warning WD0000: Ward ran on (?<project>\S+) \((?<files>\d+) files\)")]
+    private static partial Regex RanLine();
+
     [GeneratedRegex(@"\[(?<project>[^\]]+\.(?:cs|es|fs|vb)proj)\]\s*$")]
     private static partial Regex ProjectSuffix();
 
@@ -147,7 +152,7 @@ internal static partial class Program {
         // An incremental build prints no warnings for a project that is up to date, so a second
         // `dotnet build | ward why` reads as clean. Warnings as errors would stop dependent projects
         // from building and hide their findings.
-        string[] build = ["build", .. args, "--no-incremental", "-c", "Debug", "-p:TreatWarningsAsErrors=false", "-clp:NoSummary", "-nologo"];
+        string[] build = ["build", .. args, "--no-incremental", "-c", "Debug", "-p:TreatWarningsAsErrors=false", "-p:WardCheck=true", "-clp:NoSummary", "-nologo"];
         Console.Error.WriteLine($"ward check: dotnet {string.Join(' ', build)}");
         var start = new System.Diagnostics.ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var argument in build) {
@@ -181,7 +186,15 @@ internal static partial class Program {
             }
         }
 
-        var findings = Report(lines, skipTests);
+        var ran = lines.Select(static line => RanLine().Match(line))
+            .Where(static match => match.Success)
+            .Select(static match => (Project: match.Groups["project"].Value, Files: int.Parse(match.Groups["files"].Value, System.Globalization.CultureInfo.InvariantCulture)))
+            .Distinct()
+            .ToList();
+        Console.WriteLine(ran.Count == 0
+            ? "Ward did not run: no compiled project references ANcpLua.Ward, so a clean result below means nothing (README, \"Use\")."
+            : $"Ward ran on {ran.Count} project(s), {ran.Sum(static entry => entry.Files)} files.");
+        var findings = Report(lines, skipTests, rebuilt: true);
         return (process.ExitCode == 0, findings > 0) switch {
             (true, false) => 0,
             (true, true) => 1,
@@ -202,7 +215,7 @@ internal static partial class Program {
     }
 
     /// <summary>Prints the findings grouped by rule, source files first; returns how many it printed.</summary>
-    private static int Report(List<string> lines, bool skipTests) {
+    private static int Report(List<string> lines, bool skipTests, bool rebuilt = false) {
         var findings = new Dictionary<string, SortedSet<(bool Test, string Place)>>(StringComparer.Ordinal);
         var otherIds = new SortedDictionary<string, int>(StringComparer.Ordinal);
         var skipped = new HashSet<string>(StringComparer.Ordinal);
@@ -215,7 +228,10 @@ internal static partial class Program {
             var id = match.Groups["id"].Value;
             var rule = Catalog.Find(id);
             if (rule is null) {
-                otherIds[id] = otherIds.GetValueOrDefault(id) + 1;
+                if (id != "WD0000") {
+                    otherIds[id] = otherIds.GetValueOrDefault(id) + 1;
+                }
+
                 continue;
             }
 
@@ -242,7 +258,9 @@ internal static partial class Program {
         var total = findings.Values.Sum(static set => set.Count);
         var inTests = findings.Values.Sum(static set => set.Count(static entry => entry.Test));
         if (total == 0) {
-            Console.WriteLine("No Ward findings in the input. An incremental build prints no warnings for a project that is up to date; `ward check` rebuilds.");
+            Console.WriteLine(rebuilt
+                ? "No Ward findings."
+                : "No Ward findings in the input. An incremental build prints no warnings for a project that is up to date; `ward check` rebuilds.");
         } else {
             var split = skipTests ? $"{skipped.Count} in test files skipped" : $"{total - inTests} in source, {inTests} in test files; --skip-tests hides those";
             Console.WriteLine($"Ward: {total} finding(s) of {findings.Count} rule(s) ({split}).");
