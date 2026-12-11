@@ -9,19 +9,20 @@ internal static partial class Program {
         ward: the rules of the ANcpLua.Ward analyzers, for the agent that writes the code.
 
           ward brief                  before writing C#: every rule as one do/don't line
-          ward rules                  the rules: ID, severity, title, the ANcpLua.Analyzers ID it replaces
+          ward rules                  the rules: ID, severity, title (and the ANcpLua.Analyzers ID it replaces)
           ward explain <ID>...        one rule: what it catches, why, bad and good code, the fix steps
                                       (takes WD and old AL IDs)
           dotnet build | ward why     after a build: each Ward finding grouped by rule, with its fix once
           ward why <line>...          the same for pasted build lines
           ward check [path] [options] rebuild (Debug, --no-incremental, warnings not as errors) and run `why`
+                                      (both take --skip-tests: drop findings in paths with "test" in a segment)
           ward gen [--check]          write descriptors, docs and editorconfig from the catalog
                                       (in the Ward repository; --check exits 1 on drift)
           ward new <Name> [--band N]  add a rule: catalog entry and analyzer skeleton (Ward repository)
           ward version
 
-        Exit codes: 0 done, 1 Ward findings (`why`, `check`) or drift (`gen --check`), 2 bad input,
-        3 `check`: the build failed and had no Ward findings.
+        Exit codes: 0 done, 1 Ward findings (`why`, `check`) or drift (`gen --check`), 2 bad input;
+        `check` when the build failed: 3 without Ward findings, 4 with them.
         """;
 
     public static int Main(string[] args) {
@@ -64,7 +65,7 @@ internal static partial class Program {
 
     private static int Rules() {
         foreach (var rule in Catalog.Rules) {
-            var old = rule.OldId.Length > 0 ? $"  (was {rule.OldId})" : "  (new)";
+            var old = rule.OldId.Length > 0 ? $"  [ANcpLua.Analyzers {rule.OldId}]" : "";
             Console.WriteLine($"{rule.Id}  {Text.Level(rule.Level),-7}  {rule.Title}{old}");
         }
 
@@ -114,6 +115,8 @@ internal static partial class Program {
     private static partial Regex BuildLine();
 
     private static int Why(string[] args) {
+        var skipTests = args.Contains("--skip-tests");
+        args = [.. args.Where(static arg => arg != "--skip-tests")];
         if (args.Length == 0 && !Console.IsInputRedirected) {
             Console.Error.WriteLine("ward why: pipe a build into it (`dotnet build 2>&1 | ward why`) or pass the lines as arguments. `ward check` builds and reads in one step.");
             return 2;
@@ -130,11 +133,17 @@ internal static partial class Program {
             }
         }
 
-        return Report(lines);
+        return Report(lines, skipTests) > 0 ? 1 : 0;
     }
+
+    [GeneratedRegex(@"\[(?<project>[^\]]+\.(?:cs|es|fs|vb)proj)\]\s*$")]
+    private static partial Regex ProjectSuffix();
 
     /// <summary>`ward check [project or solution] [build options]`: a full build, read by <see cref="Report"/>.</summary>
     private static int Check(string[] args) {
+        var skipTests = args.Contains("--skip-tests");
+        args = [.. args.Where(static arg => arg != "--skip-tests")];
+
         // An incremental build prints no warnings for a project that is up to date, so a second
         // `dotnet build | ward why` reads as clean. Warnings as errors would stop dependent projects
         // from building and hide their findings.
@@ -155,20 +164,48 @@ internal static partial class Program {
         process.WaitForExit();
         lines.AddRange(errors.Result.Split('\n'));
         var failed = lines.Where(static line => line.Contains(": error ", StringComparison.Ordinal))
-            .Select(static line => Text.RelativePath(line.Trim()))
+            .Select(static line => line.Trim())
             .Distinct(StringComparer.Ordinal)
             .ToList();
-        Console.Error.WriteLine(process.ExitCode == 0 ? "ward check: build succeeded." : $"ward check: build failed (exit {process.ExitCode}, {failed.Count} distinct error line(s)); Ward findings below come from the projects that compiled.");
-        foreach (var line in failed.Take(10)) {
-            Console.Error.WriteLine($"  {line}");
+        var projects = failed.Select(static line => ProjectSuffix().Match(line))
+            .Where(static match => match.Success)
+            .Select(static match => Path.GetFileName(match.Groups["project"].Value))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (process.ExitCode == 0) {
+            Console.Error.WriteLine("ward check: build succeeded.");
+        } else {
+            Console.Error.WriteLine($"ward check: build FAILED (exit {process.ExitCode}). Projects with errors: {(projects.Count == 0 ? "see the lines below" : string.Join(", ", projects))}. Their code and the code of projects that depend on them was not analyzed.");
+            foreach (var line in failed.Take(10)) {
+                Console.Error.WriteLine($"  {Text.RelativePath(line)}");
+            }
         }
-        var status = Report(lines);
-        return process.ExitCode != 0 && status == 0 ? 3 : status;
+
+        var findings = Report(lines, skipTests);
+        return (process.ExitCode == 0, findings > 0) switch {
+            (true, false) => 0,
+            (true, true) => 1,
+            (false, false) => 3,
+            (false, true) => 4,
+        };
     }
 
-    private static int Report(List<string> lines) {
-        var findings = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
+    /// <summary>A test file: a path segment that contains "test" (tests/, Foo.Tests/, Nami.IntegrationTests/).</summary>
+    private static bool IsTestPath(string path) {
+        foreach (var segment in path.Split('/', '\\')) {
+            if (segment.Contains("test", StringComparison.OrdinalIgnoreCase)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Prints the findings grouped by rule, source files first; returns how many it printed.</summary>
+    private static int Report(List<string> lines, bool skipTests) {
+        var findings = new Dictionary<string, SortedSet<(bool Test, string Place)>>(StringComparer.Ordinal);
         var otherIds = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        var skipped = new HashSet<string>(StringComparer.Ordinal);
         foreach (var raw in lines) {
             var match = BuildLine().Match(raw.Trim());
             if (!match.Success) {
@@ -182,17 +219,34 @@ internal static partial class Program {
                 continue;
             }
 
-            var where = $"{Text.RelativePath(match.Groups["path"].Value)}:{match.Groups["line"].Value}  {Text.StripHint(match.Groups["msg"].Value)}";
+            var path = Text.RelativePath(match.Groups["path"].Value);
+            var test = IsTestPath(path);
+            var where = $"{path}:{match.Groups["line"].Value}  {Text.StripHint(match.Groups["msg"].Value)}";
             if (!findings.TryGetValue(rule.Id, out var set)) {
-                set = new SortedSet<string>(StringComparer.Ordinal);
+                set = [];
                 findings[rule.Id] = set;
             }
 
-            set.Add(where);
+            if (test && skipTests) {
+                skipped.Add(where);
+                continue;
+            }
+
+            set.Add((test, where));
         }
 
-        if (findings.Count == 0) {
+        foreach (var key in findings.Where(static pair => pair.Value.Count == 0).Select(static pair => pair.Key).ToList()) {
+            findings.Remove(key);
+        }
+
+        var total = findings.Values.Sum(static set => set.Count);
+        var inTests = findings.Values.Sum(static set => set.Count(static entry => entry.Test));
+        if (total == 0) {
             Console.WriteLine("No Ward findings in the input. An incremental build prints no warnings for a project that is up to date; `ward check` rebuilds.");
+        } else {
+            var split = skipTests ? $"{skipped.Count} in test files skipped" : $"{total - inTests} in source, {inTests} in test files; --skip-tests hides those";
+            Console.WriteLine($"Ward: {total} finding(s) of {findings.Count} rule(s) ({split}).");
+            Console.WriteLine();
         }
 
         foreach (var rule in Catalog.Rules) {
@@ -200,10 +254,8 @@ internal static partial class Program {
                 continue;
             }
 
-            var count = places.Count == 1 ? "1 place" : $"{places.Count} places";
-            var old = rule.OldId.Length > 0 ? $", was {rule.OldId}" : "";
-            Console.WriteLine($"{rule.Id} {rule.Title} ({count}{old})");
-            foreach (var place in places) {
+            Console.WriteLine($"{rule.Id} {rule.Title} ({(places.Count == 1 ? "1 place" : $"{places.Count} places")})");
+            foreach (var (_, place) in places) {
                 Console.WriteLine($"  {place}");
             }
 
@@ -221,6 +273,6 @@ internal static partial class Program {
             Console.WriteLine("Not Ward's (no fix text here): " + string.Join(", ", otherIds.Select(static p => $"{p.Key} x{p.Value}")));
         }
 
-        return findings.Count > 0 ? 1 : 0;
+        return total;
     }
 }

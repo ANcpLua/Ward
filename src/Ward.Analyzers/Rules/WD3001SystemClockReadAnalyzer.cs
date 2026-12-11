@@ -8,7 +8,7 @@ public sealed class WD3001SystemClockReadAnalyzer : WardAnalyzer {
     protected override void Register(AnalysisContext context) =>
         context.RegisterCompilationStartAction(static start => {
             var compilation = start.Compilation;
-            if (compilation.GetTypeByMetadataName("System.TimeProvider") is not { } timeProvider) {
+            if (compilation.GetTypeByMetadataName("System.TimeProvider") is not { } timeProvider || IsTestAssembly(compilation)) {
                 return;
             }
 
@@ -16,6 +16,18 @@ public sealed class WD3001SystemClockReadAnalyzer : WardAnalyzer {
             var dateTimeOffset = compilation.GetTypeByMetadataName("System.DateTimeOffset");
             start.RegisterOperationAction(ctx => Analyze(ctx, timeProvider, dateTime, dateTimeOffset), OperationKind.PropertyReference);
         });
+
+    // A test reads the clock to build data for a host that reads the same clock; FakeTimeProvider cannot
+    // reach another process. nami's 22 findings on 2026-12-11 were all of that kind.
+    private static bool IsTestAssembly(Compilation compilation) {
+        foreach (var reference in compilation.ReferencedAssemblyNames) {
+            if (reference.Name is "Microsoft.VisualStudio.TestPlatform.TestFramework" or "MSTest.TestFramework" or "xunit.core" or "xunit.v3.core" or "nunit.framework" or "TUnit.Core") {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static void Analyze(OperationAnalysisContext context, INamedTypeSymbol timeProvider, INamedTypeSymbol dateTime, INamedTypeSymbol? dateTimeOffset) {
         var property = ((IPropertyReferenceOperation)context.Operation).Property;

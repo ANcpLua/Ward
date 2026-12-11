@@ -24,7 +24,7 @@ public sealed class WD2003AwaitUsingAnalyzer : WardAnalyzer {
         }
 
         var type = context.SemanticModel.GetTypeInfo(declaration.Declaration.Type, context.CancellationToken).Type;
-        if (type is not null && SyntaxFacts.Implements(type, asyncDisposable) && HasOwnDisposeAsync(type)) {
+        if (type is not null && SyntaxFacts.Implements(type, asyncDisposable) && HasOwnDisposeAsync(type) && !OpenedForReading(declaration.Declaration)) {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD2003, declaration.UsingKeyword.GetLocation(), type.Name));
         }
     }
@@ -40,19 +40,32 @@ public sealed class WD2003AwaitUsingAnalyzer : WardAnalyzer {
             : statement.Expression is { } expression
                 ? context.SemanticModel.GetTypeInfo(expression, context.CancellationToken).Type
                 : null;
-        if (type is not null && SyntaxFacts.Implements(type, asyncDisposable) && HasOwnDisposeAsync(type)) {
+        if (type is not null && SyntaxFacts.Implements(type, asyncDisposable) && HasOwnDisposeAsync(type) &&
+            (statement.Declaration is null || !OpenedForReading(statement.Declaration))) {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD2003, statement.UsingKeyword.GetLocation(), type.Name));
         }
     }
 
-    // Stream and the System.Data.Common base classes implement DisposeAsync by calling Dispose, so
-    // `await using` changes nothing for a type that inherits theirs (nami: MemoryStream and DuckDB.NET's
-    // command, connection and reader, 26 findings on 2026-12-11).
+    // Stream, TextWriter and the System.Data.Common base classes implement DisposeAsync by calling
+    // Dispose, so `await using` changes nothing for a type that inherits theirs (nami: MemoryStream,
+    // a TextWriter subclass and DuckDB.NET's command, connection and reader, 27 findings on 2026-12-11).
     private static readonly ImmutableHashSet<string> s_syncDefaults = ImmutableHashSet.Create(
         StringComparer.Ordinal,
-        "System.IO.Stream", "System.IO.MemoryStream", "System.IO.UnmanagedMemoryStream",
+        "System.IO.Stream", "System.IO.MemoryStream", "System.IO.UnmanagedMemoryStream", "System.IO.TextWriter", "System.IO.StringWriter",
         "System.Data.Common.DbConnection", "System.Data.Common.DbCommand", "System.Data.Common.DbDataReader",
         "System.Data.Common.DbTransaction", "System.Data.Common.DbBatch");
+
+    // `ZipFile.OpenRead(...)`, `File.OpenRead(...)`: opened for reading, so disposing has nothing to
+    // flush (nami: two read-only ZipArchive findings judged noise by the feedback agent, 2026-12-11).
+    private static bool OpenedForReading(VariableDeclarationSyntax declaration) {
+        foreach (var variable in declaration.Variables) {
+            if (variable.Initializer?.Value is not InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name.Identifier.Text: "OpenRead" } }) {
+                return false;
+            }
+        }
+
+        return declaration.Variables.Count > 0;
+    }
 
     private static bool HasOwnDisposeAsync(ITypeSymbol type) {
         for (var current = type; current is not null; current = current.BaseType) {

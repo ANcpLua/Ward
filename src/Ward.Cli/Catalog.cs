@@ -219,7 +219,7 @@ internal static class Catalog {
                   await using var connection = new NpgsqlConnection(connectionString);
                   """,
             Fix: ["Write `await using` in place of `using`."],
-            Silent: "Synchronous methods, types that implement only `IDisposable`, and types whose `DisposeAsync` is the one inherited from `Stream`, `MemoryStream` or the `System.Data.Common` base classes, which only calls `Dispose` (a `MemoryStream`, a variable typed `Stream`, a provider that does not override it)."),
+            Silent: "Synchronous methods; types that implement only `IDisposable`; types whose `DisposeAsync` is the one inherited from `Stream`, `MemoryStream`, `TextWriter`, `StringWriter` or the `System.Data.Common` base classes, which only calls `Dispose` (a `MemoryStream`, a variable typed `Stream`, a provider that does not override it); and a variable opened with `OpenRead(...)`, which has nothing to flush."),
         new(
             Id: "WD2004",
             OldId: "AL1109",
@@ -259,9 +259,9 @@ internal static class Catalog {
             Fix: [
                 "Take `TimeProvider` as a constructor parameter (register `TimeProvider.System` in DI) and call `GetUtcNow()` or `GetLocalNow()`.",
                 "Where nothing can be injected, call `TimeProvider.System.GetUtcNow()`. Both return `DateTimeOffset`; take `.UtcDateTime` where a `DateTime` is needed.",
-                "In tests, pass `FakeTimeProvider` from Microsoft.Extensions.TimeProvider.Testing to the code under test, and build test data from a fixed instant such as `new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)`.",
+                "To test such code, pass `FakeTimeProvider` from Microsoft.Extensions.TimeProvider.Testing.",
             ],
-            Silent: "`DateTime.Today`, `Stopwatch`, and code inside a class derived from `TimeProvider`."),
+            Silent: "Test projects (those that reference MSTest, xUnit, NUnit or TUnit), where the clock often feeds a host process that reads the same clock; `DateTime.Today`; `Stopwatch`; and code inside a class derived from `TimeProvider`."),
         new(
             Id: "WD3002",
             OldId: "AL1000",
