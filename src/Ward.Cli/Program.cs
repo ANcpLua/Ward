@@ -23,6 +23,11 @@ internal static partial class Program {
           ward new <Name> [--band N]  add a rule: catalog entry and analyzer skeleton (Ward repository)
           ward version
 
+        No tool manifest here? `dnx -y ANcpLua.Ward.Cli <command>` runs any of these without installing
+        (.NET 10 SDK or later), and `dotnet tool install -g ANcpLua.Ward.Cli` puts `ward` on the PATH. The
+        brief is also a file: docs/brief.md in the ANcpLua.Ward package and at
+        https://github.com/ANcpLua/Ward/blob/main/docs/brief.md
+
         Exit codes: 0 done, 1 Ward findings (`why`, `check`) or drift (`gen --check`), 2 bad input;
         `check`: 0 only when Ward ran and found nothing, 3 build failed without Ward findings, 4 with
         them, 5 build succeeded but Ward ran on no project (no WD0000 line).
@@ -78,13 +83,7 @@ internal static partial class Program {
     }
 
     private static int Brief() {
-        Console.WriteLine("Ward rules for C# you write. A build reports each as a warning; `ward explain <ID>` has bad and good code.");
-        foreach (var rule in Catalog.Rules) {
-            Console.WriteLine($"- {rule.Id} {rule.Title}");
-            Console.WriteLine($"  reports: {Text.FirstSentence(rule.Catches)}");
-            Console.WriteLine($"  instead: {Text.FirstSentence(rule.Fix[0])}");
-        }
-
+        Console.Out.Write(Text.Brief());
         return 0;
     }
 

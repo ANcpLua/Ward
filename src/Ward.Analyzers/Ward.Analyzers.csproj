@@ -25,6 +25,8 @@
   <ItemGroup>
     <None Include="$(OutputPath)$(AssemblyName).dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
     <None Include="../../docs/ward.editorconfig" Pack="true" PackagePath="docs/ward.editorconfig" Visible="false" />
+    <!-- `ward brief` as a file, for an agent without the CLI (README, "Use"). -->
+    <None Include="../../docs/brief.md" Pack="true" PackagePath="docs/brief.md" Visible="false" />
     <None Include="buildTransitive/ANcpLua.Ward.props" Pack="true" PackagePath="buildTransitive/ANcpLua.Ward.props" />
   </ItemGroup>
 </Project>

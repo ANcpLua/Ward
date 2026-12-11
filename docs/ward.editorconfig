@@ -29,6 +29,9 @@ dotnet_diagnostic.WD2003.severity = warning
 # WD2004 Do not wrap request work in Task.Run. Fix: Call the method directly: `Work()`, or `await WorkAsync(cancellationToken)` where an async form exists.
 dotnet_diagnostic.WD2004.severity = warning
 
+# WD2005 Keep a void member that a contract requires synchronous. Fix: Keep the member's `void`, which the interface, base class, partial declaration or delegate requires, and remove `async` from it.
+dotnet_diagnostic.WD2005.severity = warning
+
 # WD3001 Read the time from TimeProvider. Fix: Take `TimeProvider` as a constructor parameter (register `TimeProvider.System` in DI) and call `GetUtcNow()` or `GetLocalNow()`.
 dotnet_diagnostic.WD3001.severity = warning
 
@@ -43,3 +46,6 @@ dotnet_diagnostic.WD4002.severity = warning
 
 # WD5001 Pass SQL values as parameters. Fix: Replace each hole with a placeholder (`@name`, `$1`).
 dotnet_diagnostic.WD5001.severity = warning
+
+# WD5002 Quote an interpolated SQL name, or choose it in code. Fix: Quote the name in the hole with an identifier-quoting method: `{QuoteIdentifier(tenant)}`, where `QuoteIdentifier` doubles each `"` and wraps the name in `"`, or the driver's own (`DbCommandBuilder.QuoteIdentifier`).
+dotnet_diagnostic.WD5002.severity = warning

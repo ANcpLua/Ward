@@ -14,10 +14,13 @@ src/Ward.Cli/TestProjects.cs       `--skip-tests`: test-ness of the project a bu
 src/Ward.Cli/Generator.cs          `ward gen`: writes the files below from the catalog
 src/Ward.Cli/Scaffold.cs           `ward new`: catalog entry with the next free ID + analyzer skeleton
 src/Ward.Analyzers/Rules/          one analyzer per rule, `WD####NameAnalyzer.cs`; finds the code, nothing else
+src/Ward.Analyzers/AsyncVoid.cs, SqlHoles.cs   detection two rules share: WD2001/WD2005 split async void by
+                                   whether something requires the `void`, WD5001/WD5002 split SQL holes by position
 src/Ward.Analyzers/Descriptors.g.cs   generated: one DiagnosticDescriptor per rule, plus WD0000 (below)
 src/Ward.Analyzers/WardProbeAnalyzer.cs  WD0000, not a rule: "Ward ran on X (N files)" when WardCheck=true
 src/Ward.Analyzers/buildTransitive/   makes the WardCheck property visible to the analyzers
 docs/rules.md, docs/rules/WD####.md   generated: index with the AL mapping, one page per rule
+docs/brief.md                      generated: `ward brief` as a file, packed into ANcpLua.Ward for agents without the CLI
 docs/ward.editorconfig             generated: every rule at its default severity, with its fix line
 tests/Ward.Tests/                  MSTest on Microsoft.Testing.Platform: rules compiled in memory, `ward` as a child process
 ```
@@ -80,11 +83,15 @@ before it packs.
 `tests/Ward.Tests` came in 0.1.1, after a debunk of 0.1.0 on 2026-12-11 found what neither the build nor
 `gen --check` shows: WD2001's and WD2003's fixes did not compile in some places they were reported
 (CS0738, CS1996), `ward why "<line>"` waited on an open stdin, `ward check` exited 0 when Ward never ran,
-and an emptied or unregistered analyzer passed the gate. The suite (103 tests on 2026-12-11, about 2 s):
+and an emptied or unregistered analyzer passed the gate. The suite (133 tests on 2026-12-11, about 2 s):
 
 - Rules: `Compiler` compiles a case against the test host's .NET runtime, fails the test when the case
   itself does not compile, and runs every `[DiagnosticAnalyzer]` type in Ward.Analyzers.dll. For a rule
-  with a mechanical fix (WD2001, WD2003) a test applies the fix to every finding and compiles the result.
+  with a mechanical fix (WD2001, WD2003, WD2005) a test applies the fix to every finding and compiles the
+  result; for WD2005 it also checks that the fixed code has no async void finding left.
+- A rule's fix must compile where the rule reports. Where it does not, the code is still reported, under a
+  rule whose fix does (WD2005 beside WD2001, WD5002 beside WD5001): a skipped finding hides the bug, which
+  is why 0.1.1's first cut, which skipped them, was reverted the same day.
 - Registration: the DLL's analyzers support exactly the catalog's IDs plus WD0000, each through the class
   named `{Id}{Name}Analyzer`, and each rule reports its true positive, so an emptied rule fails.
 - CLI: `ward` from the test output as a child process (`WardCli`). The `check` tests build a scratch

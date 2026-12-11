@@ -1,8 +1,14 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
 
 namespace Ward.Tests;
 
-/// <summary>WD2001: its fix, `void` to `Task`, compiles wherever the rule reports.</summary>
+/// <summary>
+/// WD2001 and WD2005: every async void is reported, by WD2001 where `Task` compiles and by WD2005 where
+/// something requires the `void`; each rule's fix compiles where it reports.
+/// </summary>
 [TestClass]
 public sealed class AsyncVoidTests(TestContext testContext) {
     private static readonly Dictionary<string, string> s_cases = new(StringComparer.Ordinal) {
@@ -61,6 +67,17 @@ public sealed class AsyncVoidTests(TestContext testContext) {
                 private async void OnClicked() => await Task.Delay(1);
             }
             """,
+        // `Dispose` must be reported; its fix keeps Dispose synchronous.
+        ["Dispose"] = """
+            using System;
+            using System.IO;
+            using System.Threading.Tasks;
+
+            public sealed class Session : IDisposable {
+                private readonly Stream _stream = new MemoryStream();
+                public async void Dispose() => await _stream.DisposeAsync();
+            }
+            """,
         ["PlainMethod"] = """
             using System.Threading.Tasks;
 
@@ -116,6 +133,7 @@ public sealed class AsyncVoidTests(TestContext testContext) {
     [DataRow("TimerCallback")]
     [DataRow("ActionEvent")]
     [DataRow("PartialMethod")]
+    [DataRow("Dispose")]
     [DataRow("PlainMethod")]
     [DataRow("TaskRun")]
     [DataRow("NaturalTypeToObject")]
@@ -124,7 +142,7 @@ public sealed class AsyncVoidTests(TestContext testContext) {
         var source = s_cases[name];
         var findings = (await Compiler.FindingsAsync(source, testContext.CancellationToken)).Only("WD2001");
         var changes = findings.Select(finding => Compiler.MethodAt(source, finding))
-            .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax>()
+            .OfType<MethodDeclarationSyntax>()
             .Select(static method => new TextChange(method.ReturnType.Span, "Task"));
         var fixedSource = Compiler.Edit(source, changes);
 
@@ -141,6 +159,60 @@ public sealed class AsyncVoidTests(TestContext testContext) {
         var findings = (await Compiler.FindingsAsync(s_cases[name], testContext.CancellationToken)).Only("WD2001");
 
         Assert.HasCount(1, findings);
+    }
+
+    // The review of 2026-12-11: skipping these hid the bug; they are reported with a fix that compiles.
+    [TestMethod]
+    [DataRow("ImplicitInterface", "ICommand.Execute")]
+    [DataRow("ExplicitInterface", "ICommand.Execute")]
+    [DataRow("Override", "the overridden Page.OnAppearing")]
+    [DataRow("TimerCallback", "the TimerCallback it is passed as")]
+    [DataRow("ActionEvent", "the Action it is passed as")]
+    [DataRow("PartialMethod", "its partial declaration")]
+    [DataRow("Dispose", "IDisposable.Dispose")]
+    public async Task ReportsAsyncVoidThatAContractRequires(string name, string requiredBy) {
+        var findings = await Compiler.FindingsAsync(s_cases[name], testContext.CancellationToken);
+
+        Assert.IsEmpty(findings.Only("WD2001"));
+        var finding = Assert.ContainsSingle(findings.Only("WD2005"));
+        Assert.Contains($"because {requiredBy} requires void", finding.GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    [TestMethod]
+    [DataRow("ImplicitInterface")]
+    [DataRow("ExplicitInterface")]
+    [DataRow("Override")]
+    [DataRow("TimerCallback")]
+    [DataRow("ActionEvent")]
+    [DataRow("PartialMethod")]
+    [DataRow("Dispose")]
+    public async Task TheRequiredVoidFixCompilesAndClearsTheFinding(string name) {
+        var source = s_cases[name];
+        var findings = (await Compiler.FindingsAsync(source, testContext.CancellationToken)).Only("WD2005");
+        var fixedSource = Compiler.Edit(source, findings.Select(finding => KeepVoidAndMoveTheBody(source, finding)));
+
+        var errors = Compiler.Errors(Compiler.Compile(fixedSource));
+        Assert.IsEmpty(errors, $"WD2005's fix does not compile:\n{string.Join('\n', errors)}\n{fixedSource}");
+        var left = await Compiler.FindingsAsync(fixedSource, testContext.CancellationToken);
+        Assert.IsEmpty(left.Where(static finding => finding.Id is "WD2001" or "WD2005"), fixedSource);
+    }
+
+    /// <summary>WD2005's fix steps 1 to 3: the member keeps `void` without `async` and starts an async Task method that catches.</summary>
+    private static TextChange KeepVoidAndMoveTheBody(string source, Diagnostic finding) {
+        var method = Compiler.MethodAt(source, finding)!;
+        var modifiers = string.Join(' ', method.Modifiers.Where(static token => !token.IsKind(SyntaxKind.AsyncKeyword)).Select(static token => token.Text));
+        var worker = $"{method.Identifier.Text}Async";
+        var arguments = string.Join(", ", method.ParameterList.Parameters.Select(static parameter => parameter.Identifier.Text));
+        var body = method.ExpressionBody is { } arrow ? $"{arrow.Expression};" : string.Join('\n', method.Body!.Statements);
+        var isStatic = method.Modifiers.Any(SyntaxKind.StaticKeyword) ? "static " : "";
+        return new TextChange(method.Span, $$"""
+            {{modifiers}} void {{method.ExplicitInterfaceSpecifier}}{{method.Identifier.Text}}{{method.ParameterList}} => _ = {{worker}}({{arguments}});
+
+            private {{isStatic}}async System.Threading.Tasks.Task {{worker}}{{method.ParameterList}} {
+                try { {{body}} }
+                catch (System.Exception ex) { System.Console.Error.WriteLine(ex); }
+            }
+            """);
     }
 
     [TestMethod]

@@ -178,7 +178,7 @@ internal static class Catalog {
                 "Await the method at each call site; a caller that cannot await becomes async itself.",
                 "For a lambda, use a loop with `await` (`foreach (var item in items) await SaveAsync(item);`), `Parallel.ForEachAsync`, or an overload that takes `Func<Task>`.",
             ],
-            Silent: "Event handlers and lambdas with `(object, EventArgs)` parameters, async lambdas that return a `Task`, and local functions. Also methods whose return type `Task` would not compile: overrides, interface implementations (`ICommand.Execute`) and partial methods, whose base type, interface or partial declaration fixes `void`; and a method the same type passes as a delegate that returns void where no overload takes one that returns a value (`new Timer(OnTick)`, `Clicked += OnClicked` with an `Action`; `Task.Run(Process)` is reported)."),
+            Silent: "Event handlers and lambdas with `(object, EventArgs)` parameters, async lambdas that return a `Task`, and local functions. A method whose `void` an override, an interface member, a partial declaration or a void delegate requires is WD2005's, since `Task` does not compile there; `Task.Run(Process)` stays here, because Task.Run takes a `Func<Task>`."),
         new(
             Id: "WD2002",
             OldId: "AL1305",
@@ -240,6 +240,34 @@ internal static class Catalog {
                 "Call the method directly: `Work()`, or `await WorkAsync(cancellationToken)` where an async form exists.",
             ],
             Silent: "`Task.Run` outside controllers and page models, and inside lambdas or local functions there."),
+        new(
+            Id: "WD2005",
+            OldId: "",
+            Name: "AsyncVoidRequiredByContract",
+            Category: "Async",
+            Level: Level.Warning,
+            Title: "Keep a void member that a contract requires synchronous",
+            Message: "'{0}' is async void because {1} requires void, so an exception it throws ends the process; make it synchronous and catch the failure in an async Task method",
+            Catches: "An `async void` method whose `void` something else requires: an override, an interface member (`ICommand.Execute`, `IDisposable.Dispose`), a partial declaration (the `partial void On...Changed` hooks CommunityToolkit.Mvvm generates), or a delegate that returns void which the same type passes it as (`new Timer(OnTick)`, an `Action` event).",
+            Why: "WD2001's fix, `Task` in place of `void`, does not compile here (CS0738, CS0508, CS0407), so an agent either loops on the error or leaves the `async void`. The work then still runs unobserved: an exception skips every catch of the caller and ends the process, and a test passes by timing.",
+            Bad: """
+                 public async void Execute(object? parameter) => await store.SaveAsync();
+                 """,
+            Good: """
+                  public void Execute(object? parameter) => _ = ExecuteAsync();
+
+                  private async Task ExecuteAsync() {
+                      try { await store.SaveAsync(); }
+                      catch (Exception ex) { logger.LogError(ex, "Saving failed"); }
+                  }
+                  """,
+            Fix: [
+                "Keep the member's `void`, which the interface, base class, partial declaration or delegate requires, and remove `async` from it.",
+                "Move the body into `private async Task <Name>Async(...)` with the same parameters, and catch the failure there, naming what failed: `catch (Exception ex) { logger.LogError(ex, \"Saving failed\"); }`, or set an error state the caller shows.",
+                "Call it from the member and discard the task: `public void Execute(object? parameter) => _ = ExecuteAsync(parameter);`.",
+                "For `Dispose`, implement `IAsyncDisposable` as well: `public async ValueTask DisposeAsync()` does the awaited cleanup, and `Dispose` stays synchronous.",
+            ],
+            Silent: "Event handlers `(object, EventArgs)`, methods that return `Task` or `ValueTask`, and an `async void` method whose `void` nothing requires, which is WD2001's."),
         new(
             Id: "WD3001",
             OldId: "AL1701",
@@ -350,7 +378,31 @@ internal static class Catalog {
                 "Add each value to `command.Parameters`.",
                 "A table or column name cannot be a parameter: choose it from a fixed list in code, not from input.",
             ],
-            Silent: "Holes in name position (`FROM {table}`, `\"{column}\"`, `{alias}.id`), a hole in a `SET name = …` or `SET name TO …` statement (`SET search_path = {schema}`), which PostgreSQL and DuckDB do not take as a parameter, holes that are not strings (`LIMIT {limit}`), constants, static members (SQL shape decided in code, such as a generated column list), calls to a `Quote…` or `Escape…` method, and SQL built elsewhere and assigned as a variable."),
+            Silent: "Holes outside value position, where a parameter cannot stand (`FROM {table}`, `\"{column}\"`, `{alias}.id`, `SET search_path = {schema}`), which are WD5002's; holes that are not strings (`LIMIT {limit}`), constants, static members (SQL shape decided in code, such as a generated column list), calls to a `Quote…` or `Escape…` method, a `switch` or `?:` whose every result is a constant, and SQL built elsewhere and assigned as a variable."),
+        new(
+            Id: "WD5002",
+            OldId: "",
+            Name: "SqlNameInterpolation",
+            Category: "Security",
+            Level: Level.Warning,
+            Title: "Quote an interpolated SQL name, or choose it in code",
+            Message: "'{0}' is interpolated into CommandText where a parameter cannot stand; quote it as a name or choose it from SQL fixed in code",
+            Catches: "An interpolated string assigned to `CommandText` of a `DbCommand` or `IDbCommand` with a string hole outside value position: a name (`FROM {table}`, `\"{column}\"`, `{alias}.id`), a `SET name = …` or `SET name TO …` statement (`SET search_path = {schema}`), or any other SQL text, unless the hole is fixed in code.",
+            Why: "A name or a setting cannot be a parameter, so WD5001's fix does not apply, yet a value from input there is an injection point all the same (`SET search_path = {tenant}` with `public; DROP TABLE users`).",
+            Bad: """
+                 command.CommandText = $"SET search_path = {tenant}";
+                 """,
+            Good: """
+                  command.CommandText = $"SET search_path = {QuoteIdentifier(tenant)}";
+                  // PostgreSQL also takes it as a parameter:
+                  command.CommandText = "SELECT set_config('search_path', @tenant, false)";
+                  """,
+            Fix: [
+                "Quote the name in the hole with an identifier-quoting method: `{QuoteIdentifier(tenant)}`, where `QuoteIdentifier` doubles each `\"` and wraps the name in `\"`, or the driver's own (`DbCommandBuilder.QuoteIdentifier`).",
+                "Or choose it from names fixed in code, in the hole itself: `{sort switch { \"date\" => \"created_at\", _ => \"name\" }}`, or a `const` or `static readonly` name.",
+                "For a PostgreSQL setting, pass the value as a parameter through `SELECT set_config('search_path', @tenant, false)` instead of `SET`.",
+            ],
+            Silent: "Holes in value position, which are WD5001's; holes that are not strings (`LIMIT {limit}`); constants; static members (SQL shape decided in code, such as a generated column list); calls to a `Quote…` or `Escape…` method; a `switch` or `?:` whose every result is a constant; and SQL built elsewhere and assigned as a variable."),
         // `ward new` inserts a rule above this line.
     ];
 

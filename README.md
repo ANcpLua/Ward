@@ -29,7 +29,17 @@ dotnet tool install ANcpLua.Ward.Cli
 dotnet ward brief
 ```
 
-`dotnet tool install --global ANcpLua.Ward.Cli` puts `ward` on the PATH instead.
+In a folder without that manifest, `dotnet ward brief` fails ("Could not execute because the specified
+command or file was not found"). One command works anywhere, without installing anything (.NET 10 SDK or
+later; checked with SDK 11.0.101 on 2026-12-11):
+
+```sh
+dnx -y ANcpLua.Ward.Cli brief      # any ward command: dnx -y ANcpLua.Ward.Cli explain WD2002
+```
+
+`dotnet tool install --global ANcpLua.Ward.Cli` puts `ward` on the PATH for good. The brief needs no
+CLI at all: it is [docs/brief.md](docs/brief.md) here, and `docs/brief.md` inside the ANcpLua.Ward package
+a project already references (`~/.nuget/packages/ancplua.ward/<version>/docs/brief.md`).
 
 ```text
 ward brief                  before writing C#: every rule as one do/don't line

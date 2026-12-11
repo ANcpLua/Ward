@@ -14,6 +14,7 @@ internal static class Generator {
         var files = new SortedDictionary<string, string>(StringComparer.Ordinal) {
             ["src/Ward.Analyzers/Descriptors.g.cs"] = Descriptors(),
             ["docs/rules.md"] = Index(),
+            ["docs/brief.md"] = Text.Brief(),
             ["docs/ward.editorconfig"] = EditorConfig(),
         };
         foreach (var rule in Catalog.Rules) {

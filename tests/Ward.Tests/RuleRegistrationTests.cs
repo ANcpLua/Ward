@@ -65,6 +65,11 @@ public sealed class RuleRegistrationTests(TestContext testContext) {
                 public sealed class ReportsController : ControllerBase { public Task<int> Get() => Task.Run(() => 1); }
             }
             """,
+        ["WD2005"] = """
+            using System.Threading.Tasks;
+            public abstract class Page { public abstract void OnAppearing(); }
+            public sealed class HomePage : Page { public override async void OnAppearing() => await Task.Delay(1); }
+            """,
         ["WD3001"] = """
             using System;
             public static class Clock { public static DateTime Stamp() => DateTime.UtcNow; }
@@ -86,6 +91,10 @@ public sealed class RuleRegistrationTests(TestContext testContext) {
         ["WD5001"] = """
             using System.Data.Common;
             public static class Sql { public static void Find(DbCommand command, string name) { command.CommandText = $"SELECT id FROM users WHERE name = '{name}'"; } }
+            """,
+        ["WD5002"] = """
+            using System.Data.Common;
+            public static class Sql { public static void Use(DbCommand command, string tenant) { command.CommandText = $"SET search_path = {tenant}"; } }
             """,
     };
 

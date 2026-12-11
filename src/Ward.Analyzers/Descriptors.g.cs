@@ -105,6 +105,17 @@ internal static class Descriptors {
         description: "`Task.Run(...)` in a public method of an MVC controller or in a Razor Pages handler (`OnGet…`, `OnPost…`, `OnPut…`, `OnDelete…`, `OnPatch…`). Fix: Call the method directly: `Work()`, or `await WorkAsync(cancellationToken)` where an async form exists.",
         helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD2004.md");
 
+    /// <summary>WD2005: Keep a void member that a contract requires synchronous.</summary>
+    internal static readonly DiagnosticDescriptor WD2005 = new(
+        id: "WD2005",
+        title: "Keep a void member that a contract requires synchronous",
+        messageFormat: "'{0}' is async void because {1} requires void, so an exception it throws ends the process; make it synchronous and catch the failure in an async Task method (ward explain WD2005)",
+        category: "Async",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "An `async void` method whose `void` something else requires: an override, an interface member (`ICommand.Execute`, `IDisposable.Dispose`), a partial declaration (the `partial void On...Changed` hooks CommunityToolkit.Mvvm generates), or a delegate that returns void which the same type passes it as (`new Timer(OnTick)`, an `Action` event). Fix: Keep the member's `void`, which the interface, base class, partial declaration or delegate requires, and remove `async` from it.",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD2005.md");
+
     /// <summary>WD3001: Read the time from TimeProvider.</summary>
     internal static readonly DiagnosticDescriptor WD3001 = new(
         id: "WD3001",
@@ -159,6 +170,17 @@ internal static class Descriptors {
         isEnabledByDefault: true,
         description: "An interpolated string assigned to `CommandText` of a `DbCommand` or `IDbCommand` with a string hole in value position: inside single quotes (`'{name}'`), or right after `=`, `<`, `>`, `LIKE`, `IN (` or `VALUES (`. Fix: Replace each hole with a placeholder (`@name`, `$1`).",
         helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD5001.md");
+
+    /// <summary>WD5002: Quote an interpolated SQL name, or choose it in code.</summary>
+    internal static readonly DiagnosticDescriptor WD5002 = new(
+        id: "WD5002",
+        title: "Quote an interpolated SQL name, or choose it in code",
+        messageFormat: "'{0}' is interpolated into CommandText where a parameter cannot stand; quote it as a name or choose it from SQL fixed in code (ward explain WD5002)",
+        category: "Security",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "An interpolated string assigned to `CommandText` of a `DbCommand` or `IDbCommand` with a string hole outside value position: a name (`FROM {table}`, `\"{column}\"`, `{alias}.id`), a `SET name = …` or `SET name TO …` statement (`SET search_path = {schema}`), or any other SQL text, unless the hole is fixed in code. Fix: Quote the name in the hole with an identifier-quoting method: `{QuoteIdentifier(tenant)}`, where `QuoteIdentifier` doubles each `\"` and wraps the name in `\"`, or the driver's own (`DbCommandBuilder.QuoteIdentifier`).",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD5002.md");
 
     /// <summary>WD0000: not a rule; `ward check` reads it to tell a clean build from one where Ward did not run.</summary>
     internal static readonly DiagnosticDescriptor WD0000 = new(

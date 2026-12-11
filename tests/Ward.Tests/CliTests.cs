@@ -58,6 +58,31 @@ public sealed class CliTests(TestContext testContext) {
         Assert.DoesNotContain("dotnet build", result.Error);
     }
 
+    // D6.5 of the 2026-12-11 debunk: without a tool manifest `dotnet ward` does not start, so the usage
+    // names the command that does, and the brief exists as a file.
+    [TestMethod]
+    public async Task HelpNamesTheCommandThatRunsWithoutAToolManifest() {
+        using var scratch = new ScratchDirectory();
+
+        var result = await WardCli.RunAsync(scratch.Path, ["help"], input: "", s_quick, testContext.CancellationToken);
+
+        Assert.Contains("dnx -y ANcpLua.Ward.Cli <command>", result.Output);
+        Assert.Contains("docs/brief.md", result.Output);
+    }
+
+    [TestMethod]
+    public async Task GenWritesTheBriefThatWardBriefPrints() {
+        using var scratch = new ScratchDirectory();
+        scratch.Write("Ward.slnx", "<Solution />");
+
+        await WardCli.RunAsync(scratch.Path, ["gen"], input: "", s_quick, testContext.CancellationToken);
+        var brief = await WardCli.RunAsync(scratch.Path, ["brief"], input: "", s_quick, testContext.CancellationToken);
+
+        var file = Path.Combine(scratch.Path, "docs", "brief.md");
+        Assert.IsTrue(File.Exists(file), "`ward gen` wrote no docs/brief.md.");
+        Assert.AreEqual(brief.Output, await File.ReadAllTextAsync(file, testContext.CancellationToken));
+    }
+
     [TestMethod]
     public async Task WhyWithALineEndsWhileStdinStaysOpen() {
         using var scratch = new ScratchDirectory();

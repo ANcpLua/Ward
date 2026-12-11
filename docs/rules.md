@@ -13,11 +13,13 @@
 | [WD2002](rules/WD2002.md) | warning | Await instead of blocking in async code | AL1305 |
 | [WD2003](rules/WD2003.md) | warning | Dispose an IAsyncDisposable with await using | AL1304 |
 | [WD2004](rules/WD2004.md) | warning | Do not wrap request work in Task.Run | AL1109 |
+| [WD2005](rules/WD2005.md) | warning | Keep a void member that a contract requires synchronous | new |
 | [WD3001](rules/WD3001.md) | warning | Read the time from TimeProvider | AL1701 |
 | [WD3002](rules/WD3002.md) | warning | Do not assign to a primary constructor parameter | AL1000 |
 | [WD4001](rules/WD4001.md) | warning | Justify an [ExcludeFromCodeCoverage] that hides branches | AL1506 |
 | [WD4002](rules/WD4002.md) | warning | Give a suppression its reason | new |
 | [WD5001](rules/WD5001.md) | warning | Pass SQL values as parameters | AL1306 |
+| [WD5002](rules/WD5002.md) | warning | Quote an interpolated SQL name, or choose it in code | new |
 
 ## ANcpLua.Analyzers rules that did not come along
 

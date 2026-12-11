@@ -29,6 +29,19 @@ internal static class Text {
         return path.StartsWith(cwd, StringComparison.Ordinal) ? path[cwd.Length..] : path;
     }
 
+    /// <summary>`ward brief`, and docs/brief.md, which `ward gen` writes so an agent without the CLI can read it.</summary>
+    public static string Brief() {
+        var text = new StringBuilder();
+        text.AppendLine("Ward rules for C# you write. A build reports each as a warning; `ward explain <ID>` or docs/rules/<ID>.md has bad and good code.");
+        foreach (var rule in Catalog.Rules) {
+            text.AppendLine($"- {rule.Id} {rule.Title}");
+            text.AppendLine($"  reports: {FirstSentence(rule.Catches)}");
+            text.AppendLine($"  instead: {FirstSentence(rule.Fix[0])}");
+        }
+
+        return text.ToString();
+    }
+
     public static string Explain(Rule rule, string askedFor) {
         var text = new StringBuilder();
         if (!string.Equals(askedFor, rule.Id, StringComparison.OrdinalIgnoreCase)) {
