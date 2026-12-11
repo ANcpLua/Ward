@@ -153,10 +153,10 @@ internal static class Descriptors {
     internal static readonly DiagnosticDescriptor WD5001 = new(
         id: "WD5001",
         title: "Pass SQL values as parameters",
-        messageFormat: "An interpolated string is assigned to CommandText; pass its values as parameters (ward explain WD5001)",
+        messageFormat: "'{0}' is interpolated into CommandText as a value; pass it as a parameter (ward explain WD5001)",
         category: "Security",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "An interpolated string with a hole that is not a constant, assigned to `CommandText` of a `DbCommand` or `IDbCommand`. Fix: Replace each hole with a placeholder (`@name`, `$1`).",
+        description: "An interpolated string assigned to `CommandText` of a `DbCommand` or `IDbCommand` with a string hole in value position: inside single quotes (`'{name}'`), or right after `=`, `<`, `>`, `LIKE`, `IN (` or `VALUES (`. Fix: Replace each hole with a placeholder (`@name`, `$1`).",
         helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD5001.md");
 }

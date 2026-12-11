@@ -334,8 +334,8 @@ internal static class Catalog {
             Category: "Security",
             Level: Level.Warning,
             Title: "Pass SQL values as parameters",
-            Message: "An interpolated string is assigned to CommandText; pass its values as parameters",
-            Catches: "An interpolated string with a hole that is not a constant, assigned to `CommandText` of a `DbCommand` or `IDbCommand`.",
+            Message: "'{0}' is interpolated into CommandText as a value; pass it as a parameter",
+            Catches: "An interpolated string assigned to `CommandText` of a `DbCommand` or `IDbCommand` with a string hole in value position: inside single quotes (`'{name}'`), or right after `=`, `<`, `>`, `LIKE`, `IN (` or `VALUES (`.",
             Why: "Agents build SQL with `$\"...{value}...\"` because it reads well. Each hole is an injection point, and a value with a quote breaks the statement.",
             Bad: """
                  command.CommandText = $"SELECT id FROM users WHERE name = '{name}'";
@@ -349,7 +349,7 @@ internal static class Catalog {
                 "Add each value to `command.Parameters`.",
                 "A table or column name cannot be a parameter: choose it from a fixed list in code, not from input.",
             ],
-            Silent: "Holes that are constants or static members (SQL shape decided in code, such as a generated column list), holes that call a `Quote…` or `Escape…` method, and strings built elsewhere and assigned as a variable."),
+            Silent: "Holes in name position (`FROM {table}`, `\"{column}\"`, `{alias}.id`), holes that are not strings (`LIMIT {limit}`), constants, static members (SQL shape decided in code, such as a generated column list), calls to a `Quote…` or `Escape…` method, and SQL built elsewhere and assigned as a variable."),
         // `ward new` inserts a rule above this line.
     ];
 

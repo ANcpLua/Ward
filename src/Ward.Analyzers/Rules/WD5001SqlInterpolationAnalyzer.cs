@@ -17,15 +17,43 @@ public sealed class WD5001SqlInterpolationAnalyzer : WardAnalyzer {
             return;
         }
 
-        foreach (var content in interpolated.Contents) {
-            if (content is InterpolationSyntax hole &&
+        var contents = interpolated.Contents;
+        for (var i = 0; i < contents.Count; i++) {
+            if (contents[i] is InterpolationSyntax hole &&
+                IsValuePosition(i > 0 ? contents[i - 1] : null, i + 1 < contents.Count ? contents[i + 1] : null) &&
+                context.SemanticModel.GetTypeInfo(hole.Expression, context.CancellationToken).Type?.SpecialType is SpecialType.System_String or SpecialType.System_Object or SpecialType.System_Char &&
                 !context.SemanticModel.GetConstantValue(hole.Expression, context.CancellationToken).HasValue &&
                 !IsStructural(hole.Expression, context.SemanticModel, context.CancellationToken)) {
-                context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD5001, interpolated.GetLocation()));
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD5001, hole.GetLocation(), hole.Expression.ToString()));
                 return;
             }
         }
     }
+
+    // A value sits inside single quotes or right after a comparison; a table or column name sits after
+    // FROM or SELECT, in double quotes, or before a dot. nami's five remaining findings on 2026-12-11 were
+    // all names or numbers (`FROM {source}`, `"{column}"`, `{table}.project_id`, `LIMIT {limit}`).
+    private static bool IsValuePosition(InterpolatedStringContentSyntax? before, InterpolatedStringContentSyntax? after) {
+        var next = after is InterpolatedStringTextSyntax following ? following.TextToken.ValueText : "";
+        if (next.StartsWith(".", StringComparison.Ordinal) || next.StartsWith("\"", StringComparison.Ordinal)) {
+            return false;
+        }
+
+        var text = before is InterpolatedStringTextSyntax preceding ? preceding.TextToken.ValueText.TrimEnd() : "";
+        if (text.EndsWith("'", StringComparison.Ordinal)) {
+            return true;
+        }
+
+        foreach (var marker in s_valueMarkers) {
+            if (text.EndsWith(marker, StringComparison.OrdinalIgnoreCase)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static readonly string[] s_valueMarkers = ["=", "<", ">", " LIKE", " IN (", " IN(", "VALUES (", "VALUES("];
 
     // A static member holds SQL shape decided in code (nami's generated column lists), and a call to a
     // Quote/Escape method is the sanitizer itself; neither is a value from input. nami's six findings on
