@@ -28,6 +28,19 @@ internal static class Generator {
             }
         }
 
+        // An analyzer file the catalog does not name: a rule whose entry was deleted, or one added past
+        // `ward new`. Its descriptor then has no text, page or `ward explain` (the 2026-12-11 debunk built
+        // a WD9999 that passed the build and this check). A hollowed rule is the tests' to catch.
+        var analyzers = Catalog.Rules.Select(static rule => $"{rule.Id}{rule.Name}Analyzer.cs").ToHashSet(StringComparer.Ordinal);
+        var rulesDirectory = Path.Combine(root, "src/Ward.Analyzers/Rules");
+        if (Directory.Exists(rulesDirectory)) {
+            foreach (var file in Directory.GetFiles(rulesDirectory, "*.cs").Select(static path => Path.GetFileName(path)).Order(StringComparer.Ordinal)) {
+                if (!analyzers.Contains(file)) {
+                    problems.Add($"src/Ward.Analyzers/Rules/{file} is no catalog rule's analyzer; add its entry with `ward new` or delete the file");
+                }
+            }
+        }
+
         var stale = Directory.Exists(Path.Combine(root, "docs/rules"))
             ? Directory.GetFiles(Path.Combine(root, "docs/rules"), "*.md")
                 .Select(path => "docs/rules/" + Path.GetFileName(path))

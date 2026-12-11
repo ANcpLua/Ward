@@ -13,16 +13,19 @@ internal static partial class Program {
           ward explain <ID>...        one rule: what it catches, why, bad and good code, the fix steps
                                       (takes WD and old AL IDs)
           dotnet build | ward why     after a build: each Ward finding grouped by rule, with its fix once
-          ward why <line>...          the same for pasted build lines
+          ward why <line>...          the same for pasted build lines (stdin is not read then)
           ward check [path] [options] rebuild (Debug, --no-incremental, warnings not as errors) and run `why`
-                                      (both take --skip-tests: drop findings in paths with "test" in a segment)
+                                      (both take --skip-tests: drop findings in test projects, those whose
+                                      project file uses MSTest.Sdk, sets IsTestProject or references a
+                                      test framework package)
           ward gen [--check]          write descriptors, docs and editorconfig from the catalog
                                       (in the Ward repository; --check exits 1 on drift)
           ward new <Name> [--band N]  add a rule: catalog entry and analyzer skeleton (Ward repository)
           ward version
 
         Exit codes: 0 done, 1 Ward findings (`why`, `check`) or drift (`gen --check`), 2 bad input;
-        `check` when the build failed: 3 without Ward findings, 4 with them.
+        `check`: 0 only when Ward ran and found nothing, 3 build failed without Ward findings, 4 with
+        them, 5 build succeeded but Ward ran on no project (no WD0000 line).
         """;
 
     public static int Main(string[] args) {
@@ -113,10 +116,14 @@ internal static partial class Program {
     }
 
     // A build line: path(line,col): warning WD1001: message [project]
-    [GeneratedRegex(@"^(?<path>.+?)\((?<line>\d+),(?<col>\d+)(?:,\d+,\d+)?\):\s*(?<sev>warning|error)\s+(?<id>[A-Z]{2,}\d{3,5}):\s*(?<msg>.*?)(?:\s+\[[^\]]+\])?\s*$")]
+    [GeneratedRegex(@"^(?<path>.+?)\((?<line>\d+),(?<col>\d+)(?:,\d+,\d+)?\):\s*(?<sev>warning|error)\s+(?<id>[A-Z]{2,}\d{3,5}):\s*(?<msg>.*?)(?:\s+\[(?<project>[^\]]+)\])?\s*$")]
     private static partial Regex BuildLine();
 
     private static int Why(string[] args) {
+        if (args.Contains("--help") || args.Contains("-h")) {
+            return Help();
+        }
+
         var skipTests = args.Contains("--skip-tests");
         args = [.. args.Where(static arg => arg != "--skip-tests")];
         if (args.Length == 0 && !Console.IsInputRedirected) {
@@ -124,12 +131,13 @@ internal static partial class Program {
             return 2;
         }
 
+        // Lines as arguments, or else stdin. An agent's shell often leaves stdin open without writing to
+        // it, and 0.1.0 read it after the arguments, so `ward why "<line>"` waited there for good (the
+        // 2026-12-11 debunk).
         var lines = new List<string>();
         if (args.Length > 0) {
             lines.AddRange(string.Join(' ', args).Split('\n'));
-        }
-
-        if (Console.IsInputRedirected) {
+        } else {
             while (Console.In.ReadLine() is { } line) {
                 lines.Add(line);
             }
@@ -146,6 +154,10 @@ internal static partial class Program {
 
     /// <summary>`ward check [project or solution] [build options]`: a full build, read by <see cref="Report"/>.</summary>
     private static int Check(string[] args) {
+        if (args.Contains("--help") || args.Contains("-h")) {
+            return Help();
+        }
+
         var skipTests = args.Contains("--skip-tests");
         args = [.. args.Where(static arg => arg != "--skip-tests")];
 
@@ -192,34 +204,29 @@ internal static partial class Program {
             .Distinct()
             .ToList();
         Console.WriteLine(ran.Count == 0
-            ? "Ward did not run: no compiled project references ANcpLua.Ward, so a clean result below means nothing (README, \"Use\")."
+            ? "Ward did not run: no compiled project reported WD0000, so none references ANcpLua.Ward 0.0.3 or later and nothing was checked (README, \"Use\"). Exit 5."
             : $"Ward ran on {ran.Count} project(s), {ran.Sum(static entry => entry.Files)} files.");
         var findings = Report(lines, skipTests, rebuilt: true);
-        return (process.ExitCode == 0, findings > 0) switch {
-            (true, false) => 0,
-            (true, true) => 1,
-            (false, false) => 3,
-            (false, true) => 4,
+
+        // Exit 0 says Ward ran and found nothing. Until 0.1.0 a build without the analyzer exited 0 too,
+        // and a script that reads only the exit code took "not checked" for clean (the 2026-12-11 debunk).
+        return (process.ExitCode == 0, findings > 0, ran.Count > 0) switch {
+            (true, false, true) => 0,
+            (true, true, _) => 1,
+            (true, false, false) => 5,
+            (false, false, _) => 3,
+            (false, true, _) => 4,
         };
     }
 
-    /// <summary>A test file: a path segment that contains "test" (tests/, Foo.Tests/, Nami.IntegrationTests/).</summary>
-    private static bool IsTestPath(string path) {
-        foreach (var segment in path.Split('/', '\\')) {
-            if (segment.Contains("test", StringComparison.OrdinalIgnoreCase)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /// <summary>Prints the findings grouped by rule, source files first; returns how many it printed.</summary>
+    /// <summary>Prints the findings grouped by rule, source projects first; returns how many it printed.</summary>
     private static int Report(List<string> lines, bool skipTests, bool rebuilt = false) {
-        // Source files before test files, then by path and line number (a text sort put :24 after :237).
+        // Source projects before test projects, then by path and line number (a text sort put :24 after :237).
         var findings = new Dictionary<string, SortedSet<(bool Test, string Path, int Line, string Place)>>(StringComparer.Ordinal);
         var otherIds = new SortedDictionary<string, int>(StringComparer.Ordinal);
         var skipped = new HashSet<string>(StringComparer.Ordinal);
+        var projects = new Dictionary<string, bool?>(StringComparer.Ordinal);
+        var unknown = new HashSet<string>(StringComparer.Ordinal);
         foreach (var raw in lines) {
             var match = BuildLine().Match(raw.Trim());
             if (!match.Success) {
@@ -237,8 +244,20 @@ internal static partial class Program {
             }
 
             var path = Text.RelativePath(match.Groups["path"].Value);
-            var test = IsTestPath(path);
             var where = $"{path}:{match.Groups["line"].Value}  {Text.StripHint(match.Groups["msg"].Value)}";
+            bool? isTest = null;
+            if (TestProjects.ProjectPath(match.Groups["project"].Value) is { } project) {
+                if (!projects.TryGetValue(project, out isTest)) {
+                    isTest = TestProjects.IsTestProject(project);
+                    projects[project] = isTest;
+                }
+            }
+
+            if (isTest is null) {
+                unknown.Add(where);
+            }
+
+            var test = isTest == true;
             if (!findings.TryGetValue(rule.Id, out var set)) {
                 set = [];
                 findings[rule.Id] = set;
@@ -263,8 +282,13 @@ internal static partial class Program {
                 ? "No Ward findings."
                 : "No Ward findings in the input. An incremental build prints no warnings for a project that is up to date; `ward check` rebuilds.");
         } else {
-            var split = skipTests ? $"{skipped.Count} in test files skipped" : $"{total - inTests} in source, {inTests} in test files; --skip-tests hides those";
+            var split = skipTests ? $"{skipped.Count} in test projects skipped" : $"{total - inTests} in source projects, {inTests} in test projects; --skip-tests hides those";
             Console.WriteLine($"Ward: {total} finding(s) of {findings.Count} rule(s) ({split}).");
+            Console.WriteLine();
+        }
+
+        if (skipTests && unknown.Count > 0) {
+            Console.WriteLine($"{unknown.Count} finding(s) name no project file Ward could read (the `[...proj]` at the end of a build line), so --skip-tests kept them.");
             Console.WriteLine();
         }
 
