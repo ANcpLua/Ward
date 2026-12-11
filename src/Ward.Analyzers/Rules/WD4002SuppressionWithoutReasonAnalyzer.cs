@@ -20,13 +20,29 @@ public sealed class WD4002SuppressionWithoutReasonAnalyzer : WardAnalyzer {
             if (!trivia.IsKind(SyntaxKind.PragmaWarningDirectiveTrivia) ||
                 trivia.GetStructure() is not PragmaWarningDirectiveTriviaSyntax pragma ||
                 !pragma.DisableOrRestoreKeyword.IsKind(SyntaxKind.DisableKeyword) ||
-                HasComment(pragma)) {
+                HasComment(pragma) || OnlyExperimental(pragma)) {
                 continue;
             }
 
             var ids = pragma.ErrorCodes.Count == 0 ? "Every warning" : string.Join(", ", pragma.ErrorCodes.Select(static code => code.ToString()));
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD4002, pragma.GetLocation(), ids));
         }
+    }
+
+    // An ID such as MSTESTEXP or SKEXP0001 opts in to an experimental API; the opt-in is its own reason
+    // (nami's two findings on 2026-12-11).
+    private static bool OnlyExperimental(PragmaWarningDirectiveTriviaSyntax pragma) {
+        if (pragma.ErrorCodes.Count == 0) {
+            return false;
+        }
+
+        foreach (var code in pragma.ErrorCodes) {
+            if (code.ToString().IndexOf("EXP", StringComparison.Ordinal) < 0) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool HasComment(PragmaWarningDirectiveTriviaSyntax pragma) {

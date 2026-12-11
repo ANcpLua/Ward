@@ -14,12 +14,14 @@ internal static partial class Program {
                                       (takes WD and old AL IDs)
           dotnet build | ward why     after a build: each Ward finding grouped by rule, with its fix once
           ward why <line>...          the same for pasted build lines
+          ward check [path] [options] rebuild (Debug, --no-incremental, warnings not as errors) and run `why`
           ward gen [--check]          write descriptors, docs and editorconfig from the catalog
                                       (in the Ward repository; --check exits 1 on drift)
           ward new <Name> [--band N]  add a rule: catalog entry and analyzer skeleton (Ward repository)
           ward version
 
-        Exit codes: 0 done, 1 `why` found Ward findings or `gen --check` found drift, 2 bad input.
+        Exit codes: 0 done, 1 Ward findings (`why`, `check`) or drift (`gen --check`), 2 bad input,
+        3 `check`: the build failed and had no Ward findings.
         """;
 
     public static int Main(string[] args) {
@@ -37,6 +39,7 @@ internal static partial class Program {
             "brief" => Brief(),
             "explain" or "show" => Explain(rest),
             "why" => Why(rest),
+            "check" => Check(rest),
             "gen" => Generator.Run(rest),
             "new" => Scaffold.Run(rest),
             _ => Unknown(args[0]),
@@ -111,24 +114,59 @@ internal static partial class Program {
     private static partial Regex BuildLine();
 
     private static int Why(string[] args) {
+        if (args.Length == 0 && !Console.IsInputRedirected) {
+            Console.Error.WriteLine("ward why: pipe a build into it (`dotnet build 2>&1 | ward why`) or pass the lines as arguments. `ward check` builds and reads in one step.");
+            return 2;
+        }
+
         var lines = new List<string>();
         if (args.Length > 0) {
             lines.AddRange(string.Join(' ', args).Split('\n'));
         }
 
-        if (args.Length == 0 || Console.IsInputRedirected) {
-            if (!Console.IsInputRedirected && args.Length == 0) {
-                Console.Error.WriteLine("ward why: pipe a build into it (`dotnet build 2>&1 | ward why`) or pass the lines as arguments.");
-                return 2;
-            }
-
-            if (Console.IsInputRedirected) {
-                while (Console.In.ReadLine() is { } line) {
-                    lines.Add(line);
-                }
+        if (Console.IsInputRedirected) {
+            while (Console.In.ReadLine() is { } line) {
+                lines.Add(line);
             }
         }
 
+        return Report(lines);
+    }
+
+    /// <summary>`ward check [project or solution] [build options]`: a full build, read by <see cref="Report"/>.</summary>
+    private static int Check(string[] args) {
+        // An incremental build prints no warnings for a project that is up to date, so a second
+        // `dotnet build | ward why` reads as clean. Warnings as errors would stop dependent projects
+        // from building and hide their findings.
+        string[] build = ["build", .. args, "--no-incremental", "-c", "Debug", "-p:TreatWarningsAsErrors=false", "-clp:NoSummary", "-nologo"];
+        Console.Error.WriteLine($"ward check: dotnet {string.Join(' ', build)}");
+        var start = new System.Diagnostics.ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var argument in build) {
+            start.ArgumentList.Add(argument);
+        }
+
+        using var process = System.Diagnostics.Process.Start(start)!;
+        var errors = process.StandardError.ReadToEndAsync();
+        var lines = new List<string>();
+        while (process.StandardOutput.ReadLine() is { } line) {
+            lines.Add(line);
+        }
+
+        process.WaitForExit();
+        lines.AddRange(errors.Result.Split('\n'));
+        var failed = lines.Where(static line => line.Contains(": error ", StringComparison.Ordinal))
+            .Select(static line => Text.RelativePath(line.Trim()))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        Console.Error.WriteLine(process.ExitCode == 0 ? "ward check: build succeeded." : $"ward check: build failed (exit {process.ExitCode}, {failed.Count} distinct error line(s)); Ward findings below come from the projects that compiled.");
+        foreach (var line in failed.Take(10)) {
+            Console.Error.WriteLine($"  {line}");
+        }
+        var status = Report(lines);
+        return process.ExitCode != 0 && status == 0 ? 3 : status;
+    }
+
+    private static int Report(List<string> lines) {
         var findings = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
         var otherIds = new SortedDictionary<string, int>(StringComparer.Ordinal);
         foreach (var raw in lines) {
@@ -154,7 +192,7 @@ internal static partial class Program {
         }
 
         if (findings.Count == 0) {
-            Console.WriteLine("No Ward findings in the input.");
+            Console.WriteLine("No Ward findings in the input. An incremental build prints no warnings for a project that is up to date; `ward check` rebuilds.");
         }
 
         foreach (var rule in Catalog.Rules) {

@@ -9,7 +9,7 @@ people who use it; this file is for agents who change it.
 ```text
 src/Ward.Cli/Catalog.cs            every rule's text: ID, old AL ID, title, message, what it catches,
                                    why it matters for agents, bad and good code, fix steps, what it leaves alone
-src/Ward.Cli/Program.cs, Text.cs   the commands: brief, rules, explain, why, gen, new, version
+src/Ward.Cli/Program.cs, Text.cs   the commands: brief, rules, explain, why, check, gen, new, version
 src/Ward.Cli/Generator.cs          `ward gen`: writes the files below from the catalog
 src/Ward.Cli/Scaffold.cs           `ward new`: catalog entry with the next free ID + analyzer skeleton
 src/Ward.Analyzers/Rules/          one analyzer per rule, `WD####NameAnalyzer.cs`; finds the code, nothing else

@@ -19,11 +19,25 @@ public sealed class WD5001SqlInterpolationAnalyzer : WardAnalyzer {
 
         foreach (var content in interpolated.Contents) {
             if (content is InterpolationSyntax hole &&
-                !context.SemanticModel.GetConstantValue(hole.Expression, context.CancellationToken).HasValue) {
+                !context.SemanticModel.GetConstantValue(hole.Expression, context.CancellationToken).HasValue &&
+                !IsStructural(hole.Expression, context.SemanticModel, context.CancellationToken)) {
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD5001, interpolated.GetLocation()));
                 return;
             }
         }
+    }
+
+    // A static member holds SQL shape decided in code (nami's generated column lists), and a call to a
+    // Quote/Escape method is the sanitizer itself; neither is a value from input. nami's six findings on
+    // 2026-12-11 were these, and its CA2100 review had traced each to generated or quoted text.
+    private static bool IsStructural(ExpressionSyntax expression, SemanticModel model, CancellationToken cancellationToken) {
+        var symbol = model.GetSymbolInfo(expression, cancellationToken).Symbol;
+        if (symbol is IFieldSymbol { IsStatic: true } or IPropertySymbol { IsStatic: true }) {
+            return true;
+        }
+
+        return symbol is IMethodSymbol method &&
+               (method.Name.IndexOf("Quote", StringComparison.Ordinal) >= 0 || method.Name.IndexOf("Escape", StringComparison.Ordinal) >= 0);
     }
 
     private static bool IsDbCommand(ITypeSymbol type) {

@@ -18,6 +18,12 @@ public sealed class WD1101DiscardedResultAnalyzer : WardAnalyzer {
         context.RegisterOperationAction(Analyze, OperationKind.ExpressionStatement);
 
     private static void Analyze(OperationAnalysisContext context) {
+        // A lambda's expression body is an implicit statement: `() => r.Then(null!)` in a throw
+        // assertion drops the value on purpose (ErrorOrX tests, 12 findings on 2026-12-11).
+        if (context.Operation.IsImplicit) {
+            return;
+        }
+
         var value = ((IExpressionStatementOperation)context.Operation).Operation;
         ITypeSymbol? type;
         if (value is IAwaitOperation awaited) {
@@ -27,7 +33,7 @@ public sealed class WD1101DiscardedResultAnalyzer : WardAnalyzer {
             type = value.Type;
         }
 
-        if (value is not IInvocationOperation invocation || type is not INamedTypeSymbol named || !IsResult(named)) {
+        if (value is not IInvocationOperation invocation || type is not INamedTypeSymbol named || !IsResult(named) || IsTap(invocation, named)) {
             return;
         }
 
@@ -36,6 +42,23 @@ public sealed class WD1101DiscardedResultAnalyzer : WardAnalyzer {
             context.Operation.Syntax.GetLocation(),
             named.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
             invocation.TargetMethod.Name));
+    }
+
+    // `result.ThenDo(...)`, `result.Tap(...)`: the call runs an effect and hands back the value it was
+    // called on, which the caller still holds, so nothing is lost.
+    private static bool IsTap(IInvocationOperation invocation, INamedTypeSymbol type) {
+        var name = invocation.TargetMethod.Name;
+        if (!(name.EndsWith("Do", StringComparison.Ordinal) || name.EndsWith("DoAsync", StringComparison.Ordinal) ||
+              name.StartsWith("Tap", StringComparison.Ordinal) || name.StartsWith("Inspect", StringComparison.Ordinal))) {
+            return false;
+        }
+
+        var receiver = invocation.Instance ?? (invocation.TargetMethod.IsExtensionMethod && invocation.Arguments.Length > 0 ? invocation.Arguments[0].Value : null);
+        while (receiver is IConversionOperation conversion) {
+            receiver = conversion.Operand;
+        }
+
+        return receiver?.Type is { } receiverType && SymbolEqualityComparer.Default.Equals(receiverType.OriginalDefinition, type.OriginalDefinition);
     }
 
     private static bool IsResult(INamedTypeSymbol type) {

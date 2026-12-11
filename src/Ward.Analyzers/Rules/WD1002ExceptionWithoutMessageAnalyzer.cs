@@ -18,7 +18,11 @@ public sealed class WD1002ExceptionWithoutMessageAnalyzer : WardAnalyzer {
             return;
         }
 
-        if (type.Name is "NotImplementedException" or "OperationCanceledException" or "TaskCanceledException" ||
+        // A custom exception declared in source chooses its own default message. The framework types
+        // listed here have a default message that is accurate where they are thrown (nami and RefTrace:
+        // 34 `throw new NotSupportedException()` in Stream overrides and the like, 2026-12-11).
+        if (type.Name is "NotImplementedException" or "NotSupportedException" or "UnreachableException" or "OperationCanceledException" or "TaskCanceledException" ||
+            type.Locations.Any(static location => location.IsInSource) ||
             !HasMessageConstructor(type)) {
             return;
         }

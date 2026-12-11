@@ -25,7 +25,7 @@ internal static class Descriptors {
         category: "Failures",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "`throw new T()` with no arguments, where `T` has a constructor that takes a message. `NotImplementedException` is WD1003's; `OperationCanceledException` and `TaskCanceledException` are left alone. Fix: Pass a message that names the value and what was expected: `$\"Order {order.Id} has no lines\"`.",
+        description: "`throw new T()` with no arguments, where `T` is a framework exception with a constructor that takes a message, such as `InvalidOperationException`, `ArgumentException`, `FormatException` or `InvalidDataException`. Fix: Pass a message that names the value and what was expected: `$\"Order {order.Id} has no lines\"`.",
         helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD1002.md");
 
     /// <summary>WD1003: Implement the member instead of throwing NotImplementedException.</summary>
@@ -91,7 +91,7 @@ internal static class Descriptors {
         category: "Async",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A `using` declaration or statement inside async code whose type implements `IAsyncDisposable`. Fix: Write `await using` in place of `using`.",
+        description: "A `using` declaration or statement inside async code whose type implements `IAsyncDisposable` with a `DisposeAsync` of its own, such as `FileStream`, `ZipArchive`, `NpgsqlConnection`, `AsyncServiceScope` or `CancellationTokenRegistration`. Fix: Write `await using` in place of `using`.",
         helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD2003.md");
 
     /// <summary>WD2004: Do not wrap request work in Task.Run.</summary>

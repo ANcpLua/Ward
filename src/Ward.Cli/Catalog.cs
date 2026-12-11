@@ -74,7 +74,7 @@ internal static class Catalog {
             Level: Level.Warning,
             Title: "Give a thrown exception a message",
             Message: "'{0}' is thrown without a message; say which value was wrong and what was expected",
-            Catches: "`throw new T()` with no arguments, where `T` has a constructor that takes a message. `NotImplementedException` is WD1003's; `OperationCanceledException` and `TaskCanceledException` are left alone.",
+            Catches: "`throw new T()` with no arguments, where `T` is a framework exception with a constructor that takes a message, such as `InvalidOperationException`, `ArgumentException`, `FormatException` or `InvalidDataException`.",
             Why: "The message is the first line the next agent reads in a log or a failed test. `InvalidOperationException: Operation is not valid due to the current state of the object.` names neither the operation nor the state, so the next run starts by guessing.",
             Bad: """
                  if (order.Lines.Count == 0) throw new InvalidOperationException();
@@ -86,7 +86,7 @@ internal static class Catalog {
                 "Pass a message that names the value and what was expected: `$\"Order {order.Id} has no lines\"`.",
                 "For an argument, use the argument exception's helper or name the parameter: `ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count);` or `throw new ArgumentException(\"must not be empty\", nameof(name));`.",
             ],
-            Silent: "`throw;`, a `new` with any argument, exception types without a message constructor, and generated code."),
+            Silent: "`throw;`, a `new` with any argument, exception types declared in your own source (their constructor picks the message), and the types whose default message is accurate where they are thrown: `NotSupportedException`, `UnreachableException`, `OperationCanceledException`, `TaskCanceledException`. `NotImplementedException` is WD1003's."),
         new(
             Id: "WD1003",
             OldId: "",
@@ -156,7 +156,7 @@ internal static class Catalog {
                 "Assign the result and handle the failure: return it, match it, or map it into the caller's result.",
                 "If dropping the failure is right, write `_ = orders.Cancel(orderId);` so the choice is visible.",
             ],
-            Silent: "`_ = Call();`, a result that is assigned, returned, passed on or matched."),
+            Silent: "`_ = Call();`; a result that is assigned, returned, passed on or matched; a lambda's expression body (`() => r.Then(null!)` in a throw assertion); and a tap that returns the value it was called on (`result.ThenDo(...)`, `ElseDoAsync`, `Tap…`, `Inspect…`), which the caller still holds."),
         new(
             Id: "WD2001",
             OldId: "AL1300",
@@ -209,7 +209,7 @@ internal static class Catalog {
             Level: Level.Warning,
             Title: "Dispose an IAsyncDisposable with await using",
             Message: "'{0}' implements IAsyncDisposable; write 'await using' in async code",
-            Catches: "A `using` declaration or statement inside async code whose type implements `IAsyncDisposable`.",
+            Catches: "A `using` declaration or statement inside async code whose type implements `IAsyncDisposable` with a `DisposeAsync` of its own, such as `FileStream`, `ZipArchive`, `NpgsqlConnection`, `AsyncServiceScope` or `CancellationTokenRegistration`.",
             Why: "`using` calls `Dispose`, which on streams, database connections and DI scopes blocks on the flush or skips it; some types throw from `Dispose` when they hold async-only resources.",
             Bad: """
                  using var connection = new NpgsqlConnection(connectionString);
@@ -218,7 +218,7 @@ internal static class Catalog {
                   await using var connection = new NpgsqlConnection(connectionString);
                   """,
             Fix: ["Write `await using` in place of `using`."],
-            Silent: "Synchronous methods, and types that implement only `IDisposable`."),
+            Silent: "Synchronous methods, types that implement only `IDisposable`, and types whose `DisposeAsync` is the one inherited from `Stream`, `MemoryStream` or the `System.Data.Common` base classes, which only calls `Dispose` (a `MemoryStream`, a variable typed `Stream`, a provider that does not override it)."),
         new(
             Id: "WD2004",
             OldId: "AL1109",
@@ -258,7 +258,7 @@ internal static class Catalog {
             Fix: [
                 "Take `TimeProvider` as a constructor parameter (register `TimeProvider.System` in DI) and call `GetUtcNow()` or `GetLocalNow()`.",
                 "Where nothing can be injected, call `TimeProvider.System.GetUtcNow()`. Both return `DateTimeOffset`; take `.UtcDateTime` where a `DateTime` is needed.",
-                "In tests, pass `FakeTimeProvider` from Microsoft.Extensions.TimeProvider.Testing.",
+                "In tests, pass `FakeTimeProvider` from Microsoft.Extensions.TimeProvider.Testing to the code under test, and build test data from a fixed instant such as `new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)`.",
             ],
             Silent: "`DateTime.Today`, `Stopwatch`, and code inside a class derived from `TimeProvider`."),
         new(
@@ -326,7 +326,7 @@ internal static class Catalog {
                 "If the rule is wrong for this line, add the reason: `#pragma warning disable ID // reason`, or `Justification = \"reason\"`.",
                 "If the rule is wrong for the whole project, set its severity in `.editorconfig` with a comment above the key.",
             ],
-            Silent: "`#pragma warning restore`, a disable with a comment, and generated code."),
+            Silent: "`#pragma warning restore`, a disable with a comment, a disable of experimental-API IDs only (`MSTESTEXP`, `SKEXP0001`: the opt-in is the reason), and generated code."),
         new(
             Id: "WD5001",
             OldId: "AL1306",
@@ -349,7 +349,7 @@ internal static class Catalog {
                 "Add each value to `command.Parameters`.",
                 "A table or column name cannot be a parameter: choose it from a fixed list in code, not from input.",
             ],
-            Silent: "Holes that are constants, and strings built elsewhere and assigned as a variable."),
+            Silent: "Holes that are constants or static members (SQL shape decided in code, such as a generated column list), holes that call a `Quote…` or `Escape…` method, and strings built elsewhere and assigned as a variable."),
         // `ward new` inserts a rule above this line.
     ];
 

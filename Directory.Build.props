@@ -3,7 +3,7 @@
 
   <PropertyGroup>
     <!-- The release is the tag: `ward` prereleases are 0.0.N-pre (CLAUDE.md, "Release"). -->
-    <VersionPrefix>0.0.1</VersionPrefix>
+    <VersionPrefix>0.0.2</VersionPrefix>
     <VersionSuffix>pre</VersionSuffix>
     <Authors>Alexander Nachtmann</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
