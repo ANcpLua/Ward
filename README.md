@@ -68,3 +68,7 @@ the end of each build line; a test framework that a `Directory.Build.props` adds
 
 See [docs/rules.md](docs/rules.md). Every rule is a warning by default; a repository changes one in its
 `.editorconfig` (`dotnet_diagnostic.WD2002.severity = none`, with a comment that says why).
+
+`<Ward>off</Ward>` in a project or `Directory.Build.props` turns all of Ward off while the package stays
+installed: the analyzer leaves the compilation (since 0.1.2; checked 2026-12-12 with WD1001 on SDK 11.0.101).
+ANcpLua.NET.Sdk installs Ward in every C# project, so this switch is how a repository says no.

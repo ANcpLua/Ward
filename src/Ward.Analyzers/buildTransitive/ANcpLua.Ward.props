@@ -4,4 +4,13 @@
   <ItemGroup>
     <CompilerVisibleProperty Include="WardCheck" />
   </ItemGroup>
+
+  <!-- <Ward>off</Ward> in a project or Directory.Build.props keeps the package installed and its rules out of
+       the build: Ward's analyzer leaves @(Analyzer) once NuGet has resolved it, which the design-time build of
+       an IDE runs too. ANcpLua.NET.Sdk installs Ward in every C# project; this is how a repository says no. -->
+  <Target Name="_WardOff" AfterTargets="ResolveLockFileAnalyzers" Condition="'$(Ward)' == 'off'">
+    <ItemGroup>
+      <Analyzer Remove="@(Analyzer)" Condition="'%(Analyzer.Filename)' == 'Ward.Analyzers'" />
+    </ItemGroup>
+  </Target>
 </Project>

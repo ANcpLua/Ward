@@ -18,7 +18,8 @@ src/Ward.Analyzers/AsyncVoid.cs, SqlHoles.cs   detection two rules share: WD2001
                                    whether something requires the `void`, WD5001/WD5002 split SQL holes by position
 src/Ward.Analyzers/Descriptors.g.cs   generated: one DiagnosticDescriptor per rule, plus WD0000 (below)
 src/Ward.Analyzers/WardProbeAnalyzer.cs  WD0000, not a rule: "Ward ran on X (N files)" when WardCheck=true
-src/Ward.Analyzers/buildTransitive/   makes the WardCheck property visible to the analyzers
+src/Ward.Analyzers/buildTransitive/   makes the WardCheck property visible to the analyzers, and holds the
+                                   switch: <Ward>off</Ward> removes the analyzer from @(Analyzer), package installed
 docs/rules.md, docs/rules/WD####.md   generated: index with the AL mapping, one page per rule
 docs/brief.md                      generated: `ward brief` as a file, packed into ANcpLua.Ward for agents without the CLI
 docs/ward.editorconfig             generated: every rule at its default severity, with its fix line
