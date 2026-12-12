@@ -15,6 +15,12 @@
     <ArtifactsPath>$(MSBuildThisFileDirectory)artifacts</ArtifactsPath>
   </PropertyGroup>
 
+  <!-- ANcpLua.NET.Sdk 6.1 installs the published ANcpLua.Ward in every C# project; here the analyzer is built from
+       source, so the published one stays off (the SDK leaves out the project that packs ANcpLua.Ward itself). -->
+  <PropertyGroup>
+    <Ward>off</Ward>
+  </PropertyGroup>
+
   <ItemGroup>
     <None Include="$(MSBuildThisFileDirectory)README.md" Pack="true" PackagePath="/" Visible="false" />
   </ItemGroup>
