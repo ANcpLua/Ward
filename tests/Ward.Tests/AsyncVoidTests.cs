@@ -124,6 +124,41 @@ public sealed class AsyncVoidTests(TestContext testContext) {
                 private static async void Handle() => await Task.Delay(1);
             }
             """,
+        // Issue 1 (review of c35dd77): the fix's `<Name>Async` was taken (CS0111), hid a base member
+        // (CS0114), or was an instance method beside a static member (CS0708, CS0120).
+        ["DisposeBesideDisposeAsync"] = """
+            using System;
+            using System.IO;
+            using System.Threading.Tasks;
+
+            public sealed class Session : IDisposable, IAsyncDisposable {
+                private readonly Stream _stream = new MemoryStream();
+                public async void Dispose() => await _stream.FlushAsync();
+                public ValueTask DisposeAsync() => _stream.DisposeAsync();
+            }
+            """,
+        ["BaseHasTheAsyncName"] = """
+            using System.Threading.Tasks;
+
+            public abstract class ComponentBase {
+                protected virtual void OnAfterRender(bool firstRender) { }
+                protected virtual Task OnAfterRenderAsync(bool firstRender) => Task.CompletedTask;
+            }
+
+            public sealed class Chart : ComponentBase {
+                protected override async void OnAfterRender(bool firstRender) => await Task.Delay(1);
+            }
+            """,
+        ["StaticCallback"] = """
+            using System.Threading;
+            using System.Threading.Tasks;
+
+            public static class Heartbeat {
+                private static readonly Timer s_timer = new(OnTick, null, 0, 1000);
+                public static void Stop() => s_timer.Dispose();
+                private static async void OnTick(object? state) => await Task.Delay(1);
+            }
+            """,
     };
 
     [TestMethod]
@@ -138,6 +173,9 @@ public sealed class AsyncVoidTests(TestContext testContext) {
     [DataRow("TaskRun")]
     [DataRow("NaturalTypeToObject")]
     [DataRow("DelegateParameter")]
+    [DataRow("DisposeBesideDisposeAsync")]
+    [DataRow("BaseHasTheAsyncName")]
+    [DataRow("StaticCallback")]
     public async Task TheFixOfEveryFindingCompiles(string name) {
         var source = s_cases[name];
         var findings = (await Compiler.FindingsAsync(source, testContext.CancellationToken)).Only("WD2001");
@@ -170,6 +208,9 @@ public sealed class AsyncVoidTests(TestContext testContext) {
     [DataRow("ActionEvent", "the Action it is passed as")]
     [DataRow("PartialMethod", "its partial declaration")]
     [DataRow("Dispose", "IDisposable.Dispose")]
+    [DataRow("DisposeBesideDisposeAsync", "IDisposable.Dispose")]
+    [DataRow("BaseHasTheAsyncName", "the overridden ComponentBase.OnAfterRender")]
+    [DataRow("StaticCallback", "the TimerCallback it is passed as")]
     public async Task ReportsAsyncVoidThatAContractRequires(string name, string requiredBy) {
         var findings = await Compiler.FindingsAsync(s_cases[name], testContext.CancellationToken);
 
@@ -186,22 +227,30 @@ public sealed class AsyncVoidTests(TestContext testContext) {
     [DataRow("ActionEvent")]
     [DataRow("PartialMethod")]
     [DataRow("Dispose")]
+    [DataRow("DisposeBesideDisposeAsync")]
+    [DataRow("BaseHasTheAsyncName")]
+    [DataRow("StaticCallback")]
     public async Task TheRequiredVoidFixCompilesAndClearsTheFinding(string name) {
         var source = s_cases[name];
         var findings = (await Compiler.FindingsAsync(source, testContext.CancellationToken)).Only("WD2005");
         var fixedSource = Compiler.Edit(source, findings.Select(finding => KeepVoidAndMoveTheBody(source, finding)));
 
-        var errors = Compiler.Errors(Compiler.Compile(fixedSource));
+        // A hidden inherited member (CS0108, CS0114) is a warning, and an error in a Release build of an
+        // ANcpLua repository, where warnings are errors.
+        var errors = Compiler.Compile(fixedSource).GetDiagnostics()
+            .Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error || diagnostic.Id is "CS0108" or "CS0114")
+            .ToList();
         Assert.IsEmpty(errors, $"WD2005's fix does not compile:\n{string.Join('\n', errors)}\n{fixedSource}");
         var left = await Compiler.FindingsAsync(fixedSource, testContext.CancellationToken);
         Assert.IsEmpty(left.Where(static finding => finding.Id is "WD2001" or "WD2005"), fixedSource);
     }
 
-    /// <summary>WD2005's fix steps 1 to 3: the member keeps `void` without `async` and starts an async Task method that catches.</summary>
+    /// <summary>WD2005's fix steps 1 to 3: the member keeps `void` without `async` and starts an async Task method that
+    /// catches, `static` beside a static member, and `NameCoreAsync` where the type or a base type has `NameAsync`.</summary>
     private static TextChange KeepVoidAndMoveTheBody(string source, Diagnostic finding) {
         var method = Compiler.MethodAt(source, finding)!;
         var modifiers = string.Join(' ', method.Modifiers.Where(static token => !token.IsKind(SyntaxKind.AsyncKeyword)).Select(static token => token.Text));
-        var worker = $"{method.Identifier.Text}Async";
+        var worker = HasMember(source, method, $"{method.Identifier.Text}Async") ? $"{method.Identifier.Text}CoreAsync" : $"{method.Identifier.Text}Async";
         var arguments = string.Join(", ", method.ParameterList.Parameters.Select(static parameter => parameter.Identifier.Text));
         var body = method.ExpressionBody is { } arrow ? $"{arrow.Expression};" : string.Join('\n', method.Body!.Statements);
         var isStatic = method.Modifiers.Any(SyntaxKind.StaticKeyword) ? "static " : "";
@@ -213,6 +262,64 @@ public sealed class AsyncVoidTests(TestContext testContext) {
                 catch (System.Exception ex) { System.Console.Error.WriteLine(ex); }
             }
             """);
+    }
+
+    private static bool HasMember(string source, MethodDeclarationSyntax method, string name) {
+        var compilation = Compiler.Compile(source);
+        var tree = compilation.SyntaxTrees[0];
+        var declared = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single(candidate => candidate.Span == method.Span);
+        for (var type = compilation.GetSemanticModel(tree).GetDeclaredSymbol(declared)!.ContainingType; type is not null; type = type.BaseType) {
+            if (!type.GetMembers(name).IsEmpty) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static readonly Dictionary<string, string> s_catching = new(StringComparer.Ordinal) {
+        ["CatchesException"] = "try { await Task.Delay(1); } catch (Exception ex) { Console.Error.WriteLine(ex); }",
+        ["CatchesAll"] = "try { await Task.Delay(1); } catch { Console.Error.WriteLine(\"failed\"); }",
+        ["CatchesWithFinally"] = "try { await Task.Delay(1); } catch (Exception ex) { Console.Error.WriteLine(ex); } finally { Console.Error.WriteLine(\"done\"); }",
+        ["CatchesNarrowly"] = "try { await Task.Delay(1); } catch (InvalidOperationException ex) { Console.Error.WriteLine(ex); }",
+        ["CatchesWithFilter"] = "try { await Task.Delay(1); } catch (Exception ex) when (ex is not OperationCanceledException) { Console.Error.WriteLine(ex); }",
+        ["Rethrows"] = "try { await Task.Delay(1); } catch (Exception ex) { Console.Error.WriteLine(ex); throw; }",
+        ["AwaitsOutsideTheTry"] = "await Task.Delay(1); try { await Task.Delay(1); } catch (Exception ex) { Console.Error.WriteLine(ex); }",
+    };
+
+    private static string Command(string body) => $$"""
+        using System;
+        using System.Threading.Tasks;
+        using System.Windows.Input;
+
+        public sealed class SaveCommand : ICommand {
+            public event EventHandler? CanExecuteChanged { add { } remove { } }
+            public bool CanExecute(object? parameter) => true;
+            public async void Execute(object? parameter) { {{body}} }
+        }
+        """;
+
+    // Issue 1: a member whose whole body is a try that catches every exception is already what WD2005's fix
+    // builds; nothing it throws reaches the process.
+    [TestMethod]
+    [DataRow("CatchesException")]
+    [DataRow("CatchesAll")]
+    [DataRow("CatchesWithFinally")]
+    public async Task AMemberThatCatchesEverythingIsNotReported(string name) {
+        var findings = await Compiler.FindingsAsync(Command(s_catching[name]), testContext.CancellationToken);
+
+        Assert.IsEmpty(findings.Where(static finding => finding.Id is "WD2001" or "WD2005"), string.Join('\n', findings));
+    }
+
+    [TestMethod]
+    [DataRow("CatchesNarrowly")]
+    [DataRow("CatchesWithFilter")]
+    [DataRow("Rethrows")]
+    [DataRow("AwaitsOutsideTheTry")]
+    public async Task AMemberThatLetsAnExceptionOutIsReported(string name) {
+        var findings = await Compiler.FindingsAsync(Command(s_catching[name]), testContext.CancellationToken);
+
+        Assert.ContainsSingle(findings.Only("WD2005"));
     }
 
     [TestMethod]

@@ -254,20 +254,20 @@ internal static class Catalog {
                  public async void Execute(object? parameter) => await store.SaveAsync();
                  """,
             Good: """
-                  public void Execute(object? parameter) => _ = ExecuteAsync();
+                  public void Execute(object? parameter) => _ = ExecuteAsync(parameter);
 
-                  private async Task ExecuteAsync() {
+                  private async Task ExecuteAsync(object? parameter) {
                       try { await store.SaveAsync(); }
                       catch (Exception ex) { logger.LogError(ex, "Saving failed"); }
                   }
                   """,
             Fix: [
                 "Keep the member's `void`, which the interface, base class, partial declaration or delegate requires, and remove `async` from it.",
-                "Move the body into `private async Task <Name>Async(...)` with the same parameters, and catch the failure there, naming what failed: `catch (Exception ex) { logger.LogError(ex, \"Saving failed\"); }`, or set an error state the caller shows.",
+                "Move the body into `private async Task <Name>Async(...)` with the same parameters, and catch the failure there, naming what failed: `catch (Exception ex) { logger.LogError(ex, \"Saving failed\"); }`, or set an error state the caller shows. Make it `static` when the member is static, and name it `<Name>CoreAsync` when the type or a base type already has a `<Name>Async` (`DisposeAsync`, Blazor's `OnAfterRenderAsync`).",
                 "Call it from the member and discard the task: `public void Execute(object? parameter) => _ = ExecuteAsync(parameter);`.",
                 "For `Dispose`, implement `IAsyncDisposable` as well: `public async ValueTask DisposeAsync()` does the awaited cleanup, and `Dispose` stays synchronous.",
             ],
-            Silent: "Event handlers `(object, EventArgs)`, methods that return `Task` or `ValueTask`, and an `async void` method whose `void` nothing requires, which is WD2001's."),
+            Silent: "Event handlers `(object, EventArgs)`, methods that return `Task` or `ValueTask`, an `async void` method whose `void` nothing requires, which is WD2001's, and a member whose whole body is one `try` with a `catch` or `catch (Exception)` that has no `when` filter and no `throw`: nothing it throws leaves the member, which is what the fix builds."),
         new(
             Id: "WD3001",
             OldId: "AL1701",
