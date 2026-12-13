@@ -44,7 +44,7 @@ dotnet_diagnostic.WD4001.severity = warning
 # WD4002 Give a suppression its reason. Fix: Fix the code the warning is about; `ward explain <ID>` has the fix for Ward's rules.
 dotnet_diagnostic.WD4002.severity = warning
 
-# WD5001 Pass SQL values as parameters. Fix: Replace each hole with a placeholder (`@name`, `$1`).
+# WD5001 Pass SQL values as parameters. Fix: Replace each hole with a placeholder (`@name`, `$1`). In quotes the placeholder replaces the whole literal, quotes included, and the parameter's value carries the literal's other text: `LIKE '%{term}%'` becomes `LIKE @term` with the value `$"%{term}%"`.
 dotnet_diagnostic.WD5001.severity = warning
 
 # WD5002 Quote an interpolated SQL name, or choose it in code. Fix: Quote the name in the hole with an identifier-quoting method: `{QuoteIdentifier(tenant)}`, where `QuoteIdentifier` doubles each `"` and wraps the name in `"`, or the driver's own (`DbCommandBuilder.QuoteIdentifier`).

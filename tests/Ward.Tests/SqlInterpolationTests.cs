@@ -8,16 +8,20 @@ namespace Ward.Tests;
 public sealed class SqlInterpolationTests(TestContext testContext) {
     private static string Command(string sql) => $$"""
         using System.Data.Common;
+        using System.Text.RegularExpressions;
 
         public static class Sql {
             private static readonly string Table = "users";
+            private static readonly string[] Columns = ["id", "name"];
             private const string Schema = "app";
 
-            public static void Run(DbCommand command, string schema, string name, string ms, string table, string column, string sort, bool descending) {
+            public static void Run(DbCommand command, string schema, string name, string ms, string table, string column, string sort, bool descending,
+                                   string term, string file, string dir, string email, string lo, string hi) {
                 command.CommandText = $"{{sql}}";
             }
 
             private static string QuoteIdentifier(string name) => "\"" + name.Replace("\"", "\"\"") + "\"";
+            private static string StripQuotes(string name) => name.Trim('"');
         }
         """;
 
@@ -25,12 +29,13 @@ public sealed class SqlInterpolationTests(TestContext testContext) {
     // an injection point (the review of 2026-12-11).
     [TestMethod]
     [DataRow("SET search_path = {schema}", "schema")]
-    [DataRow("set search_path = '{schema}'", "schema")]
-    [DataRow("SET LOCAL statement_timeout TO '{ms}'", "ms")]
-    [DataRow("SET SESSION search_path = '{schema}'", "schema")]
     [DataRow("SELECT id FROM {table}", "table")]
     [DataRow("SELECT \\\"{column}\\\" FROM users", "column")]
     [DataRow("SELECT {table}.id FROM users", "table")]
+    // A literal that closed before the hole, with an escaped quote inside, and an apostrophe in a comment.
+    [DataRow("SELECT id FROM users WHERE note = 'it''s' ORDER BY {column}", "column")]
+    [DataRow("-- the user's table\\nSELECT id FROM {table}", "table")]
+    [DataRow("/* don't */ SELECT id FROM {table}", "table")]
     public async Task AHoleWhereAParameterCannotStandIsReportedAsAName(string sql, string hole) {
         var findings = await Compiler.FindingsAsync(Command(sql), testContext.CancellationToken);
 
@@ -44,6 +49,26 @@ public sealed class SqlInterpolationTests(TestContext testContext) {
     [DataRow("UPDATE users SET name = '{name}' WHERE id = 1", "name")]
     [DataRow("SET @name = '{name}'", "name")]
     [DataRow("INSERT INTO users (name) VALUES ({name})", "name")]
+    // Issue 1 (review of c35dd77, 2026-12-11): a hole inside an open single-quoted literal is a value
+    // whatever text is next to it, and so is a hole later in a VALUES list or after BETWEEN … AND. Up
+    // to 0.1.2 these were WD5002's, whose identifier quoting does not stop a `'` in the input.
+    [DataRow("SELECT id FROM users WHERE name LIKE '%{term}%'", "term")]
+    [DataRow("SELECT * FROM read_json('{file}.json')", "file")]
+    [DataRow("SELECT * FROM read_csv('/data/{dir}')", "dir")]
+    [DataRow("INSERT INTO users (name, email) VALUES ('{name}', {email})", "name")]
+    [DataRow("INSERT INTO users (email) VALUES (1, {email})", "email")]
+    [DataRow("INSERT INTO users (email) VALUES (1, 'a'), (2, {email})", "email")]
+    [DataRow("SELECT id FROM users WHERE id IN ('a', {email})", "email")]
+    [DataRow("SELECT id FROM users WHERE id BETWEEN '{lo}' AND {hi}", "lo")]
+    [DataRow("SELECT id FROM users WHERE id BETWEEN 1 AND {hi}", "hi")]
+    [DataRow("SELECT id FROM users WHERE name ILIKE {term}", "term")]
+    // PostgreSQL's SET takes no parameter, but the literal is still a value: WD5001 says to pass it through
+    // set_config, and the identifier quoting WD5002 suggests leaves a `'` free to end the literal.
+    [DataRow("set search_path = '{schema}'", "schema")]
+    [DataRow("SET LOCAL statement_timeout TO '{ms}'", "ms")]
+    [DataRow("SET SESSION search_path = '{schema}'", "schema")]
+    [DataRow("SET LOCAL statement_timeout TO '{QuoteIdentifier(ms)}'", "QuoteIdentifier(ms)")]
+    [DataRow("SELECT id FROM users WHERE name = '{QuoteIdentifier(name)}'", "QuoteIdentifier(name)")]
     public async Task AHoleInValuePositionIsReportedAsAValue(string sql, string hole) {
         var findings = await Compiler.FindingsAsync(Command(sql), testContext.CancellationToken);
 
@@ -162,6 +187,104 @@ public sealed class SqlInterpolationTests(TestContext testContext) {
                 }
             }
             """,
+        ["LocalAppendedTo"] = """
+            using System.Data.Common;
+
+            public static class Scan {
+                public static void Run(DbCommand command, string table) {
+                    var source = Quote(table);
+                    source += table;
+                    command.CommandText = $"SELECT id FROM {source}";
+                }
+
+                private static string Quote(string identifier) => "\"" + identifier.Replace("\"", "\"\"") + "\"";
+            }
+            """,
+        // Issue 1: a deconstruction and a write in another switch section went unseen up to 0.1.2.
+        ["LocalDeconstructedInto"] = """
+            using System.Data.Common;
+
+            public static class Scan {
+                public static void Run(DbCommand command, string table) {
+                    var source = Quote(table);
+                    (source, _) = (table, 0);
+                    command.CommandText = $"SELECT id FROM {source}";
+                }
+
+                private static string Quote(string identifier) => "\"" + identifier.Replace("\"", "\"\"") + "\"";
+            }
+            """,
+        ["LocalWrittenInAnotherSwitchSection"] = """
+            using System.Data.Common;
+
+            public static class Scan {
+                public static void Run(DbCommand command, string table, int kind) {
+                    switch (kind) {
+                        case 0:
+                            var source = Quote(table);
+                            break;
+                        default:
+                            source = table;
+                            command.CommandText = $"SELECT id FROM {source}";
+                            break;
+                    }
+                }
+
+                private static string Quote(string identifier) => "\"" + identifier.Replace("\"", "\"\"") + "\"";
+            }
+            """,
+        ["LocalPassedAsOut"] = """
+            using System.Data.Common;
+
+            public static class Scan {
+                public static void Run(DbCommand command, string table) {
+                    var source = Quote(table);
+                    Read(table, out source);
+                    command.CommandText = $"SELECT id FROM {source}";
+                }
+
+                private static void Read(string input, out string read) => read = input;
+                private static string Quote(string identifier) => "\"" + identifier.Replace("\"", "\"\"") + "\"";
+            }
+            """,
+        ["LocalPassedAsRef"] = """
+            using System.Data.Common;
+
+            public static class Scan {
+                public static void Run(DbCommand command, string table) {
+                    var source = Quote(table);
+                    Swap(ref source, ref table);
+                    command.CommandText = $"SELECT id FROM {source}";
+                }
+
+                private static void Swap(ref string left, ref string right) => (left, right) = (right, left);
+                private static string Quote(string identifier) => "\"" + identifier.Replace("\"", "\"\"") + "\"";
+            }
+            """,
+        ["LocalIncremented"] = """
+            using System.Data.Common;
+
+            public static class Scan {
+                public static void Run(DbCommand command) {
+                    var mark = 'a';
+                    mark++;
+                    command.CommandText = $"SELECT id FROM t{mark}";
+                }
+            }
+            """,
+        // Issue 1: identifier quoting held in a local is still no fix inside a single-quoted literal.
+        ["QuotedLocalInALiteral"] = """
+            using System.Data.Common;
+
+            public static class Scan {
+                public static void Run(DbCommand command, string name) {
+                    var quoted = Quote(name);
+                    command.CommandText = $"SELECT id FROM users WHERE name = '{quoted}'";
+                }
+
+                private static string Quote(string identifier) => "\"" + identifier.Replace("\"", "\"\"") + "\"";
+            }
+            """,
     };
 
     [TestMethod]
@@ -179,11 +302,30 @@ public sealed class SqlInterpolationTests(TestContext testContext) {
     [DataRow("HelperReadingAField")]
     [DataRow("HelperReadingAMutableStatic")]
     [DataRow("LocalWrittenAgain")]
+    [DataRow("LocalAppendedTo")]
+    [DataRow("LocalDeconstructedInto")]
+    [DataRow("LocalWrittenInAnotherSwitchSection")]
+    [DataRow("LocalPassedAsOut")]
+    [DataRow("LocalPassedAsRef")]
+    [DataRow("LocalIncremented")]
     [DataRow("LocalFromInput")]
+    [DataRow("QuotedLocalInALiteral")]
     public async Task TextAHelperOrLocalTakesFromInputIsReported(string name) {
         var findings = await Compiler.FindingsAsync(s_fromInput[name], testContext.CancellationToken);
 
-        Assert.ContainsSingle(findings.Only("WD5002"));
+        Assert.ContainsSingle(findings.Where(static finding => finding.Id is "WD5001" or "WD5002"), string.Join('\n', findings));
+    }
+
+    // Issue 1: only a method whose name starts with Quote or Escape quotes, and none from the System
+    // namespaces except DbCommandBuilder's: StripQuotes and Regex.Escape leave a name from input as it was.
+    [TestMethod]
+    [DataRow("SELECT id FROM {StripQuotes(table)}", "StripQuotes(table)")]
+    [DataRow("SELECT id FROM {Regex.Escape(table)}", "Regex.Escape(table)")]
+    public async Task AMethodThatOnlyLooksLikeQuotingIsNoFix(string sql, string hole) {
+        var findings = await Compiler.FindingsAsync(Command(sql), testContext.CancellationToken);
+
+        Assert.IsEmpty(findings.Only("WD5001"));
+        Assert.Contains($"'{hole}'", Assert.ContainsSingle(findings.Only("WD5002")).GetMessage(CultureInfo.InvariantCulture));
     }
 
     // WD5002's fix steps produce these; each must leave the rules silent.
@@ -194,6 +336,8 @@ public sealed class SqlInterpolationTests(TestContext testContext) {
     [DataRow("SELECT id FROM users ORDER BY {sort switch { \"date\" => \"created_at\", _ => \"name\" }}")]
     [DataRow("SELECT id FROM users ORDER BY name {(descending ? \"DESC\" : \"ASC\")}")]
     [DataRow("SELECT set_config('search_path', @schema, false)")]
+    // Issue 1: a join over names fixed in code is fixed text, as each name is.
+    [DataRow("SELECT {string.Join(\", \", Columns)} FROM users")]
     public async Task AHoleFixedInCodeIsNotReported(string sql) {
         var findings = await Compiler.FindingsAsync(Command(sql), testContext.CancellationToken);
 

@@ -42,8 +42,8 @@ Ward rules for C# you write. A build reports each as a warning; `ward explain <I
   reports: `#pragma warning disable` without a comment on the same line, and `[SuppressMessage]` or `[UnconditionalSuppressMessage]` without `Justification`.
   instead: Fix the code the warning is about; `ward explain <ID>` has the fix for Ward's rules.
 - WD5001 Pass SQL values as parameters
-  reports: An interpolated string assigned to `CommandText` of a `DbCommand` or `IDbCommand` with a string hole in value position: inside single quotes (`'{name}'`), or right after `=`, `<`, `>`, `LIKE`, `IN (` or `VALUES (`.
+  reports: An interpolated string assigned to `CommandText` of a `DbCommand` or `IDbCommand` with a string hole in value position: anywhere inside a single-quoted literal (`'{name}'`, `LIKE '%{term}%'`, `'{file}.json'`, `SET search_path = '{schema}'`), right after `=`, `<`, `>`, `LIKE`, `BETWEEN` or `BETWEEN … AND`, or in an `IN (…)` or `VALUES (…)` list.
   instead: Replace each hole with a placeholder (`@name`, `$1`).
 - WD5002 Quote an interpolated SQL name, or choose it in code
-  reports: An interpolated string assigned to `CommandText` of a `DbCommand` or `IDbCommand` with a string hole outside value position: a name (`FROM {table}`, `"{column}"`, `{alias}.id`), a `SET name = …` or `SET name TO …` statement (`SET search_path = {schema}`), or any other SQL text, unless the hole is fixed in code.
+  reports: An interpolated string assigned to `CommandText` of a `DbCommand` or `IDbCommand` with a string hole outside value position and outside single quotes: a name (`FROM {table}`, `"{column}"`, `{alias}.id`), the unquoted value of a `SET name = …` or `SET name TO …` statement (`SET search_path = {schema}`), or any other SQL text, unless the hole is fixed in code.
   instead: Quote the name in the hole with an identifier-quoting method: `{QuoteIdentifier(tenant)}`, where `QuoteIdentifier` doubles each `"` and wraps the name in `"`, or the driver's own (`DbCommandBuilder.QuoteIdentifier`).

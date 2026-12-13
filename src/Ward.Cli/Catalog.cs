@@ -364,7 +364,7 @@ internal static class Catalog {
             Level: Level.Warning,
             Title: "Pass SQL values as parameters",
             Message: "'{0}' is interpolated into CommandText as a value; pass it as a parameter",
-            Catches: "An interpolated string assigned to `CommandText` of a `DbCommand` or `IDbCommand` with a string hole in value position: inside single quotes (`'{name}'`), or right after `=`, `<`, `>`, `LIKE`, `IN (` or `VALUES (`.",
+            Catches: "An interpolated string assigned to `CommandText` of a `DbCommand` or `IDbCommand` with a string hole in value position: anywhere inside a single-quoted literal (`'{name}'`, `LIKE '%{term}%'`, `'{file}.json'`, `SET search_path = '{schema}'`), right after `=`, `<`, `>`, `LIKE`, `BETWEEN` or `BETWEEN … AND`, or in an `IN (…)` or `VALUES (…)` list.",
             Why: "Agents build SQL with `$\"...{value}...\"` because it reads well. Each hole is an injection point, and a value with a quote breaks the statement.",
             Bad: """
                  command.CommandText = $"SELECT id FROM users WHERE name = '{name}'";
@@ -374,11 +374,12 @@ internal static class Catalog {
                   command.Parameters.AddWithValue("@name", name);
                   """,
             Fix: [
-                "Replace each hole with a placeholder (`@name`, `$1`).",
+                "Replace each hole with a placeholder (`@name`, `$1`). In quotes the placeholder replaces the whole literal, quotes included, and the parameter's value carries the literal's other text: `LIKE '%{term}%'` becomes `LIKE @term` with the value `$\"%{term}%\"`.",
                 "Add each value to `command.Parameters`.",
+                "A PostgreSQL `SET` takes no parameter: set it through `SELECT set_config('statement_timeout', @ms, true)` instead (`true` for `SET LOCAL`, `false` for the session).",
                 "A table or column name cannot be a parameter: choose it from a fixed list in code, not from input.",
             ],
-            Silent: "Holes outside value position, where a parameter cannot stand (`FROM {table}`, `\"{column}\"`, `{alias}.id`, `SET search_path = {schema}`), which are WD5002's; holes that are not strings (`LIMIT {limit}`), constants, static members (SQL shape decided in code, such as a generated column list), calls to a `Quote…` or `Escape…` method, a `switch` or `?:` whose every result is a constant, an in-file helper called with constants and a local fixed in code (both as WD5002 says), and SQL built elsewhere and assigned as a variable."),
+            Silent: "Holes outside value position and outside quotes, where a parameter cannot stand (`FROM {table}`, `\"{column}\"`, `{alias}.id`, `SET search_path = {schema}`), which are WD5002's; holes that are not strings (`LIMIT {limit}`), constants, static members (SQL shape decided in code, such as a generated column list), a `switch` or `?:` whose every result is a constant, `string.Join` over such text, an in-file helper called with constants and a local fixed in code (both as WD5002 says), a `Quote…` or `Escape…` call outside quotes, and SQL built elsewhere and assigned as a variable. Inside a single-quoted literal a `Quote…` or `Escape…` call is reported: identifier quoting leaves a `'` in the input free to end the literal."),
         new(
             Id: "WD5002",
             OldId: "",
@@ -387,7 +388,7 @@ internal static class Catalog {
             Level: Level.Warning,
             Title: "Quote an interpolated SQL name, or choose it in code",
             Message: "'{0}' is interpolated into CommandText where a parameter cannot stand; quote it as a name or choose it from SQL fixed in code",
-            Catches: "An interpolated string assigned to `CommandText` of a `DbCommand` or `IDbCommand` with a string hole outside value position: a name (`FROM {table}`, `\"{column}\"`, `{alias}.id`), a `SET name = …` or `SET name TO …` statement (`SET search_path = {schema}`), or any other SQL text, unless the hole is fixed in code.",
+            Catches: "An interpolated string assigned to `CommandText` of a `DbCommand` or `IDbCommand` with a string hole outside value position and outside single quotes: a name (`FROM {table}`, `\"{column}\"`, `{alias}.id`), the unquoted value of a `SET name = …` or `SET name TO …` statement (`SET search_path = {schema}`), or any other SQL text, unless the hole is fixed in code.",
             Why: "A name or a setting cannot be a parameter, so WD5001's fix does not apply, yet a value from input there is an injection point all the same (`SET search_path = {tenant}` with `public; DROP TABLE users`).",
             Bad: """
                  command.CommandText = $"SET search_path = {tenant}";
@@ -402,7 +403,7 @@ internal static class Catalog {
                 "Or choose it from names fixed in code, in the hole itself: `{sort switch { \"date\" => \"created_at\", _ => \"name\" }}`, or a `const` or `static readonly` name.",
                 "For a PostgreSQL setting, pass the value as a parameter through `SELECT set_config('search_path', @tenant, false)` instead of `SET`.",
             ],
-            Silent: "Holes in value position, which are WD5001's; holes that are not strings (`LIMIT {limit}`); constants; static members (SQL shape decided in code, such as a generated column list); calls to a `Quote…` or `Escape…` method; a `switch` or `?:` whose every result is a constant; a call with constant arguments to a local function, or a private or static method of the same type in the same file, whose returned text interpolates only its parameters, constants and static readonly fields (`{At(\"metric_points\")}`); a local that nothing writes after an initializer of these kinds (`var source = Quote(schema) + \".\" + Quote(table);`); and SQL built elsewhere and assigned as a variable."),
+            Silent: "Holes in value position, which are WD5001's, and so is every hole inside a single-quoted literal (`SET search_path = '{schema}'`, `'{file}.json'`); holes that are not strings (`LIMIT {limit}`); constants; static members (SQL shape decided in code, such as a generated column list); calls to a method named `Quote…` or `Escape…`, though not one from the System namespaces other than `DbCommandBuilder.QuoteIdentifier` (`Regex.Escape` quotes nothing for SQL); a `switch` or `?:` whose every result is a constant; `string.Join` or `string.Concat` over such text (`{string.Join(\", \", Columns)}`); a call with constant arguments to a local function, or a private or static method of the same type in the same file, whose returned text interpolates only its parameters, constants and static readonly fields (`{At(\"metric_points\")}`); a local that nothing in its member writes after an initializer of these kinds (`var source = Quote(schema) + \".\" + Quote(table);`), where a write is `=`, `+=`, a deconstruction, `out`, `ref` or `++`; and SQL built elsewhere and assigned as a variable."),
         // `ward new` inserts a rule above this line.
     ];
 
