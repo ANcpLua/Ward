@@ -1,4 +1,5 @@
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 
 namespace Ward.Tests;
@@ -13,28 +14,58 @@ public sealed class ImmutableCollectionEqualityTests(TestContext testContext) {
         ["ImmutableArrayEqualsOp"] = ("""
             using System.Collections.Immutable;
             public static class Check { public static bool Same(ImmutableArray<int> a, ImmutableArray<int> b) => a == b; }
-            """, "==", "SequenceEqual (or AsSpan().SequenceEqual)"),
+            """, "==", "compare elements with SequenceEqual (or AsSpan().SequenceEqual)"),
         ["ImmutableArrayNotEqualsOp"] = ("""
             using System.Collections.Immutable;
             public static class Check { public static bool Diff(ImmutableArray<int> a, ImmutableArray<int> b) => a != b; }
-            """, "!=", "SequenceEqual (or AsSpan().SequenceEqual)"),
+            """, "!=", "compare elements with SequenceEqual (or AsSpan().SequenceEqual)"),
         ["ImmutableArrayEqualsMethod"] = ("""
             using System.Collections.Immutable;
             public static class Check { public static bool Same(ImmutableArray<int> a, ImmutableArray<int> b) => a.Equals(b); }
-            """, "Equals", "SequenceEqual (or AsSpan().SequenceEqual)"),
+            """, "Equals", "compare elements with SequenceEqual (or AsSpan().SequenceEqual)"),
         ["ImmutableArrayObjectEquals"] = ("""
             using System.Collections.Immutable;
             public static class Check { public static bool Same(ImmutableArray<int> a, ImmutableArray<int> b) => object.Equals(a, b); }
-            """, "object.Equals", "SequenceEqual (or AsSpan().SequenceEqual)"),
+            """, "object.Equals", "compare elements with SequenceEqual (or AsSpan().SequenceEqual)"),
         ["ImmutableArrayDefaultComparer"] = ("""
             using System.Collections.Generic;
             using System.Collections.Immutable;
             public static class Check { public static bool Same(ImmutableArray<int> a, ImmutableArray<int> b) => EqualityComparer<ImmutableArray<int>>.Default.Equals(a, b); }
-            """, "EqualityComparer<T>.Default.Equals", "SequenceEqual (or AsSpan().SequenceEqual)"),
+            """, "EqualityComparer<T>.Default.Equals", "compare elements with SequenceEqual (or AsSpan().SequenceEqual)"),
+        ["ImmutableArrayViaIEquatable"] = ("""
+            using System;
+            using System.Collections.Immutable;
+            public static class Check { public static bool Same(ImmutableArray<int> a, ImmutableArray<int> b) => ((IEquatable<ImmutableArray<int>>)a).Equals(b); }
+            """, "Equals", "compare elements with SequenceEqual (or AsSpan().SequenceEqual)"),
         ["NullableImmutableArrayOp"] = ("""
             using System.Collections.Immutable;
             public static class Check { public static bool Same(ImmutableArray<int>? a, ImmutableArray<int> b) => a == b; }
-            """, "==", "SequenceEqual (or AsSpan().SequenceEqual)"),
+            """, "==", "unwrap the nullable array and compare elements with SequenceEqual (or AsSpan().SequenceEqual)"),
+        ["NullableImmutableArrayEqualsList"] = ("""
+            using System.Collections.Generic;
+            using System.Collections.Immutable;
+            public static class Check { public static bool Same(ImmutableArray<int>? a, List<int> b) => a.Equals(b); }
+            """, "Equals", "unwrap the nullable array and compare elements with SequenceEqual"),
+        ["ImmutableArrayEqualsList"] = ("""
+            using System.Collections.Generic;
+            using System.Collections.Immutable;
+            public static class Check { public static bool Same(ImmutableArray<int> a, List<int> b) => a.Equals(b); }
+            """, "Equals", "compare elements with SequenceEqual"),
+        ["ImmutableArrayCovariantEquals"] = ("""
+            using System.Collections.Immutable;
+            public static class Check { public static bool Same(ImmutableArray<object> a, ImmutableArray<string> b) => a.Equals(b); }
+            """, "Equals", "compare elements with SequenceEqual"),
+        ["ImmutableArrayAgainstCustomEnumerableStruct"] = ("""
+            using System.Collections;
+            using System.Collections.Generic;
+            using System.Collections.Immutable;
+            public readonly struct Seq : IEnumerable<int> {
+                public Seq() { }
+                public IEnumerator<int> GetEnumerator() { yield return 1; }
+                IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+            }
+            public static class Check { public static bool Same(ImmutableArray<int> a) => a.Equals(new Seq()); }
+            """, "Equals", "compare elements with SequenceEqual"),
         ["ImmutableListEqualsOp"] = ("""
             using System.Collections.Immutable;
             public static class Check { public static bool Same(ImmutableList<int> a, ImmutableList<int> b) => a == b; }
@@ -56,6 +87,14 @@ public sealed class ImmutableCollectionEqualityTests(TestContext testContext) {
             using System.Collections.Immutable;
             public static class Check { public static bool Same(ImmutableList<int> a, ImmutableList<int> b) => EqualityComparer<ImmutableList<int>>.Default.Equals(a, b); }
             """, "EqualityComparer<T>.Default.Equals", "compare elements with SequenceEqual"),
+        ["ParenthesizedAndCastDefaultComparer"] = ("""
+            using System.Collections.Generic;
+            using System.Collections.Immutable;
+            public static class Check {
+                public static bool Same(ImmutableList<int> a, ImmutableList<int> b) =>
+                    ((IEqualityComparer<ImmutableList<int>>)(EqualityComparer<ImmutableList<int>>.Default)).Equals(a, b);
+            }
+            """, "EqualityComparer<T>.Default.Equals", "compare elements with SequenceEqual"),
         ["IImmutableListOp"] = ("""
             using System.Collections.Immutable;
             public static class Check { public static bool Same(IImmutableList<int> a, IImmutableList<int> b) => a == b; }
@@ -65,18 +104,44 @@ public sealed class ImmutableCollectionEqualityTests(TestContext testContext) {
             using System.Collections.Immutable;
             public static class Check { public static bool Same(ImmutableList<int> a, IReadOnlyList<int> b) => a == b; }
             """, "==", "compare elements with SequenceEqual"),
+        ["ReadOnlyListAgainstImmutableListOnRight"] = ("""
+            using System.Collections.Generic;
+            using System.Collections.Immutable;
+            public static class Check { public static bool Same(IReadOnlyList<int> a, ImmutableList<int> b) => a == b; }
+            """, "==", "compare elements with SequenceEqual"),
         ["ImmutableListEqualsList"] = ("""
             using System.Collections.Generic;
             using System.Collections.Immutable;
             public static class Check { public static bool Same(ImmutableList<int> a, List<int> b) => a.Equals(b); }
             """, "Equals", "compare elements with SequenceEqual"),
+        ["CovariantImmutableListEquals"] = ("""
+            using System.Collections.Immutable;
+            public static class Check { public static bool Same(ImmutableList<object> a, ImmutableList<string> b) => a.Equals(b); }
+            """, "Equals", "compare elements with SequenceEqual"),
+        ["CovariantImmutableListReversed"] = ("""
+            using System.Collections.Immutable;
+            public static class Check { public static bool Same(ImmutableList<string> a, ImmutableList<object> b) => a.Equals(b); }
+            """, "Equals", "compare elements with SequenceEqual"),
+        ["CovariantReadOnlyListAgainstIImmutableList"] = ("""
+            using System.Collections.Generic;
+            using System.Collections.Immutable;
+            public static class Check { public static bool Same(IImmutableList<object> a, IReadOnlyList<string> b) => a == b; }
+            """, "==", "compare elements with SequenceEqual"),
         ["ImmutableQueueOp"] = ("""
             using System.Collections.Immutable;
             public static class Check { public static bool Same(ImmutableQueue<int> a, ImmutableQueue<int> b) => a == b; }
             """, "==", "compare elements with SequenceEqual"),
+        ["IImmutableQueueOp"] = ("""
+            using System.Collections.Immutable;
+            public static class Check { public static bool Same(IImmutableQueue<int> a, IImmutableQueue<int> b) => a == b; }
+            """, "==", "compare elements with SequenceEqual"),
         ["ImmutableStackOp"] = ("""
             using System.Collections.Immutable;
             public static class Check { public static bool Same(ImmutableStack<int> a, ImmutableStack<int> b) => a == b; }
+            """, "==", "compare elements with SequenceEqual"),
+        ["IImmutableStackOp"] = ("""
+            using System.Collections.Immutable;
+            public static class Check { public static bool Same(IImmutableStack<int> a, IImmutableStack<int> b) => a == b; }
             """, "==", "compare elements with SequenceEqual"),
         ["ImmutableHashSetOp"] = ("""
             using System.Collections.Immutable;
@@ -90,6 +155,14 @@ public sealed class ImmutableCollectionEqualityTests(TestContext testContext) {
             using System.Collections.Immutable;
             public static class Check { public static bool Same(IImmutableSet<int> a, IImmutableSet<int> b) => a == b; }
             """, "==", "compare elements with SetEquals"),
+        ["ListEqualsHashSetRecommendsSetEquals"] = ("""
+            using System.Collections.Immutable;
+            public static class Check { public static bool Same(ImmutableList<int> a, ImmutableHashSet<int> b) => a.Equals(b); }
+            """, "Equals", "compare elements with SetEquals"),
+        ["HashSetEqualsListRecommendsSetEquals"] = ("""
+            using System.Collections.Immutable;
+            public static class Check { public static bool Same(ImmutableHashSet<int> a, ImmutableList<int> b) => a.Equals(b); }
+            """, "Equals", "compare elements with SetEquals"),
         ["ImmutableDictionaryOp"] = ("""
             using System.Collections.Immutable;
             public static class Check { public static bool Same(ImmutableDictionary<string, int> a, ImmutableDictionary<string, int> b) => a == b; }
@@ -114,20 +187,34 @@ public sealed class ImmutableCollectionEqualityTests(TestContext testContext) {
     [DataRow("ImmutableArrayEqualsMethod")]
     [DataRow("ImmutableArrayObjectEquals")]
     [DataRow("ImmutableArrayDefaultComparer")]
+    [DataRow("ImmutableArrayViaIEquatable")]
     [DataRow("NullableImmutableArrayOp")]
+    [DataRow("NullableImmutableArrayEqualsList")]
+    [DataRow("ImmutableArrayEqualsList")]
+    [DataRow("ImmutableArrayCovariantEquals")]
+    [DataRow("ImmutableArrayAgainstCustomEnumerableStruct")]
     [DataRow("ImmutableListEqualsOp")]
     [DataRow("ImmutableListNotEqualsOp")]
     [DataRow("ImmutableListEqualsMethod")]
     [DataRow("ImmutableListObjectEquals")]
     [DataRow("ImmutableListDefaultComparer")]
+    [DataRow("ParenthesizedAndCastDefaultComparer")]
     [DataRow("IImmutableListOp")]
     [DataRow("ImmutableListAgainstReadOnlyList")]
+    [DataRow("ReadOnlyListAgainstImmutableListOnRight")]
     [DataRow("ImmutableListEqualsList")]
+    [DataRow("CovariantImmutableListEquals")]
+    [DataRow("CovariantImmutableListReversed")]
+    [DataRow("CovariantReadOnlyListAgainstIImmutableList")]
     [DataRow("ImmutableQueueOp")]
+    [DataRow("IImmutableQueueOp")]
     [DataRow("ImmutableStackOp")]
+    [DataRow("IImmutableStackOp")]
     [DataRow("ImmutableHashSetOp")]
     [DataRow("ImmutableSortedSetEquals")]
     [DataRow("IImmutableSetOp")]
+    [DataRow("ListEqualsHashSetRecommendsSetEquals")]
+    [DataRow("HashSetEqualsListRecommendsSetEquals")]
     [DataRow("ImmutableDictionaryOp")]
     [DataRow("ImmutableSortedDictionaryEquals")]
     [DataRow("IImmutableDictionaryOp")]
@@ -151,12 +238,16 @@ public sealed class ImmutableCollectionEqualityTests(TestContext testContext) {
         ["ArrayDefaultCheck"] = """
             using System.Collections.Immutable;
             public static class Check {
-                public static bool IsDef(ImmutableArray<int> a) => a == default || a != default || a.Equals(default) || a == new ImmutableArray<int>();
+                public static bool IsDef(ImmutableArray<int> a) =>
+                    a == default || a != default || a.Equals(default) || a == new ImmutableArray<int>() || a == (ImmutableArray<int>)default;
             }
             """,
-        ["NullableArrayNullAndDefault"] = """
+        ["NullableArrayExplicitNullAndDefaultCasts"] = """
             using System.Collections.Immutable;
-            public static class Check { public static bool Empty(ImmutableArray<int>? a) => a == null || a == default; }
+            public static class Check {
+                public static bool Empty(ImmutableArray<int>? a) =>
+                    a == null || a == default || a == (ImmutableArray<int>?)null || a == (ImmutableArray<int>?)default;
+            }
             """,
         ["ReferenceEquals"] = """
             using System.Collections.Immutable;
@@ -175,6 +266,38 @@ public sealed class ImmutableCollectionEqualityTests(TestContext testContext) {
             using System.Collections.Immutable;
             public static class Check {
                 public static bool Same(IEqualityComparer<ImmutableList<int>> comparer, ImmutableList<int> a, ImmutableList<int> b) => comparer.Equals(a, b);
+            }
+            """,
+        ["ValueEquatableWrapperWithImplicitConversionAndCustomEquals"] = """
+            using System;
+            using System.Collections;
+            using System.Collections.Generic;
+            using System.Collections.Immutable;
+
+            public readonly struct EquatableArray<T>(ImmutableArray<T> array) : IEquatable<EquatableArray<T>>, IEnumerable<T>
+                where T : IEquatable<T> {
+                private readonly ImmutableArray<T> _array = array;
+                public bool Equals(EquatableArray<T> other) => _array.AsSpan().SequenceEqual(other._array.AsSpan());
+                public bool Equals(ImmutableArray<T> other) => _array.AsSpan().SequenceEqual(other.AsSpan());
+                public override bool Equals(object? obj) => obj is EquatableArray<T> other && Equals(other);
+                public override int GetHashCode() => _array.IsDefault ? 0 : _array.Length;
+                public static bool operator ==(EquatableArray<T> left, EquatableArray<T> right) => left.Equals(right);
+                public static bool operator !=(EquatableArray<T> left, EquatableArray<T> right) => !left.Equals(right);
+                public static implicit operator EquatableArray<T>(ImmutableArray<T> array) => new(array);
+                public IEnumerator<T> GetEnumerator() => ((IEnumerable<T>)_array).GetEnumerator();
+                IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+            }
+
+            public static class Check {
+                public static bool Same(EquatableArray<int> wrapped, ImmutableArray<int> raw1, ImmutableArray<int> raw2) =>
+                    wrapped == raw1 && wrapped.Equals(raw1) && EqualityComparer<EquatableArray<int>>.Default.Equals(raw1, raw2);
+            }
+            """,
+        ["DictionaryAgainstSequenceOfKeyValuePairs"] = """
+            using System.Collections.Generic;
+            using System.Collections.Immutable;
+            public static class Check {
+                public static bool Same(ImmutableDictionary<string, int> dict, ImmutableList<KeyValuePair<string, int>> pairs) => dict.Equals(pairs);
             }
             """,
         ["SequenceEqualAndSetEquals"] = """
@@ -198,6 +321,10 @@ public sealed class ImmutableCollectionEqualityTests(TestContext testContext) {
             using System.Collections.Immutable;
             public static class Check { public static bool Same(ImmutableArray<int> a, ImmutableArray<string> b) => a.Equals(b); }
             """,
+        ["NonCovariantValueTypeBoxing"] = """
+            using System.Collections.Immutable;
+            public static class Check { public static bool Same(ImmutableList<object> a, ImmutableList<int> b) => a.Equals(b); }
+            """,
         ["MutableListAndArray"] = """
             using System.Collections.Generic;
             public static class Check { public static bool Same(List<int> l1, List<int> l2, int[] a1, int[] a2) => l1 == l2 || a1 == a2; }
@@ -207,14 +334,17 @@ public sealed class ImmutableCollectionEqualityTests(TestContext testContext) {
     [TestMethod]
     [DataRow("ListNullCheck")]
     [DataRow("ArrayDefaultCheck")]
-    [DataRow("NullableArrayNullAndDefault")]
+    [DataRow("NullableArrayExplicitNullAndDefaultCasts")]
     [DataRow("ReferenceEquals")]
     [DataRow("StructuralEquatable")]
     [DataRow("CustomEqualityComparer")]
+    [DataRow("ValueEquatableWrapperWithImplicitConversionAndCustomEquals")]
+    [DataRow("DictionaryAgainstSequenceOfKeyValuePairs")]
     [DataRow("SequenceEqualAndSetEquals")]
     [DataRow("ListPattern")]
     [DataRow("UntypedObjectComparison")]
     [DataRow("IncompatibleElementTypes")]
+    [DataRow("NonCovariantValueTypeBoxing")]
     [DataRow("MutableListAndArray")]
     public async Task SilentOnNonDefectComparisons(string name) {
         var findings = await Compiler.FindingsAsync(s_silentComparisons[name], testContext.CancellationToken);
@@ -232,16 +362,18 @@ public sealed class ImmutableCollectionEqualityTests(TestContext testContext) {
 
             public static class Check {
                 public static bool ArrayEq(ImmutableArray<int> a, ImmutableArray<int> b) => a == b;
+                public static bool NullableArrayEq(ImmutableArray<int>? a, ImmutableArray<int> b) => a == b;
                 public static bool ListEq(ImmutableList<int> a, ImmutableList<int> b) => a.Equals(b);
                 public static bool SetEq(ImmutableHashSet<int> a, ImmutableHashSet<int> b) => a == b;
                 public static bool DictEq(ImmutableDictionary<string, int> a, ImmutableDictionary<string, int> b) => a == b;
             }
             """;
         var initial = (await Compiler.FindingsAsync(bad, testContext.CancellationToken)).Only("WD6001");
-        Assert.HasCount(4, initial);
+        Assert.HasCount(5, initial);
 
         string[] replacements = [
             "a.AsSpan().SequenceEqual(b.AsSpan())",
+            "a is { } left && left.AsSpan().SequenceEqual(b.AsSpan())",
             "a.SequenceEqual(b)",
             "a.SetEquals(b)",
             "a.Count == b.Count && a.All(kv => b.TryGetValue(kv.Key, out var v) && EqualityComparer<int>.Default.Equals(kv.Value, v))",
@@ -325,6 +457,12 @@ public sealed class ImmutableCollectionEqualityTests(TestContext testContext) {
                 public bool Equals(in Token other) => Bytes.Length == other.Bytes.Length;
             }
             """, "Token", "Bytes"),
+        ["GenericEqualsMethodDoesNotReplaceSynthesizedEquals"] = ("""
+            using System.Collections.Immutable;
+            public sealed record Order(ImmutableArray<string> Tags) {
+                public bool Equals<T>(Order? other) => other is not null && Tags.Length == other.Tags.Length;
+            }
+            """, "Order", "Tags"),
     };
 
     [TestMethod]
@@ -342,6 +480,7 @@ public sealed class ImmutableCollectionEqualityTests(TestContext testContext) {
     [DataRow("DerivedRecordAddsCollection")]
     [DataRow("ImmutableInterfaces")]
     [DataRow("RecordStructInParameterEqualsDoesNotReplaceSynthesizedEquals")]
+    [DataRow("GenericEqualsMethodDoesNotReplaceSynthesizedEquals")]
     public async Task ReportsRecordWithImmutableCollectionMember(string name) {
         var (source, recordName, memberName) = s_recordCases[name];
 
@@ -380,16 +519,28 @@ public sealed class ImmutableCollectionEqualityTests(TestContext testContext) {
                 }
             }
             """,
-        ["NonSealedRecordWithVirtualEquals"] = """
+        ["NonSealedAndDerivedRecordWithEqualityContract"] = """
             using System;
             using System.Collections.Immutable;
             using System.Linq;
-            public record Order(string Id, ImmutableList<string> Tags) {
-                public virtual bool Equals(Order? other) => other is not null && Id == other.Id && Tags.SequenceEqual(other.Tags);
+            public record BaseOrder(string Id, ImmutableList<string> Tags) {
+                public virtual bool Equals(BaseOrder? other) =>
+                    other is not null && EqualityContract == other.EqualityContract && Id == other.Id && Tags.SequenceEqual(other.Tags);
                 public override int GetHashCode() {
                     var hash = new HashCode();
+                    hash.Add(EqualityContract);
                     hash.Add(Id);
                     foreach (var tag in Tags) { hash.Add(tag); }
+                    return hash.ToHashCode();
+                }
+            }
+            public sealed record LabeledOrder(string Id, ImmutableList<string> Tags, ImmutableHashSet<string> Labels) : BaseOrder(Id, Tags) {
+                public bool Equals(LabeledOrder? other) =>
+                    other is not null && base.Equals(other) && Labels.SetEquals(other.Labels);
+                public override int GetHashCode() {
+                    var hash = new HashCode();
+                    hash.Add(base.GetHashCode());
+                    foreach (var label in Labels.OrderBy(static x => x, StringComparer.Ordinal)) { hash.Add(label); }
                     return hash.ToHashCode();
                 }
             }
@@ -432,7 +583,8 @@ public sealed class ImmutableCollectionEqualityTests(TestContext testContext) {
             using System;
             using System.Collections.Immutable;
             public record Base(ImmutableArray<int> Items) {
-                public virtual bool Equals(Base? other) => other is not null && Items.AsSpan().SequenceEqual(other.Items.AsSpan());
+                public virtual bool Equals(Base? other) =>
+                    other is not null && EqualityContract == other.EqualityContract && Items.AsSpan().SequenceEqual(other.Items.AsSpan());
                 public override int GetHashCode() => Items.Length;
             }
             public sealed record Derived(ImmutableArray<int> Items, int Extra) : Base(Items);
@@ -463,7 +615,7 @@ public sealed class ImmutableCollectionEqualityTests(TestContext testContext) {
 
     [TestMethod]
     [DataRow("SealedRecordWithEqualsAndGetHashCode")]
-    [DataRow("NonSealedRecordWithVirtualEquals")]
+    [DataRow("NonSealedAndDerivedRecordWithEqualityContract")]
     [DataRow("RecordStructWithEquals")]
     [DataRow("GenericRecordWithEquals")]
     [DataRow("PartialRecordWithEqualsInSecondPart")]
@@ -472,67 +624,13 @@ public sealed class ImmutableCollectionEqualityTests(TestContext testContext) {
     [DataRow("NonRecordClassAndStruct")]
     [DataRow("NonImmutableCollectionsInRecord")]
     public async Task SilentWhenRecordDefinesEqualsOrIsNotAffected(string name) {
-        var findings = await Compiler.FindingsAsync(s_silentRecords[name], testContext.CancellationToken);
-
-        Assert.IsEmpty(findings.Where(static diagnostic => diagnostic.Id is "WD6001" or "WD6002"), string.Join('\n', findings));
-    }
-
-    [TestMethod]
-    public async Task RecordFixesCompileWithoutWarningsAndHaveNoWD6001OrWD6002() {
-        const string source = """
-            using System;
-            using System.Collections.Immutable;
-            using System.Linq;
-
-            public sealed record SealedFixed(string Id, ImmutableArray<string> Tags) {
-                public bool Equals(SealedFixed? other) =>
-                    other is not null && Id == other.Id && Tags.AsSpan().SequenceEqual(other.Tags.AsSpan());
-                public override int GetHashCode() {
-                    var hash = new HashCode();
-                    hash.Add(Id);
-                    foreach (var tag in Tags.AsSpan()) { hash.Add(tag); }
-                    return hash.ToHashCode();
-                }
-            }
-
-            public record BaseFixed(ImmutableList<int> Items) {
-                public virtual bool Equals(BaseFixed? other) =>
-                    other is not null && Items.SequenceEqual(other.Items);
-                public override int GetHashCode() {
-                    var hash = new HashCode();
-                    foreach (var item in Items) { hash.Add(item); }
-                    return hash.ToHashCode();
-                }
-            }
-
-            public sealed record DerivedFixed(ImmutableList<int> Items, ImmutableHashSet<string> Labels) : BaseFixed(Items) {
-                public bool Equals(DerivedFixed? other) =>
-                    other is not null && base.Equals(other) && Labels.SetEquals(other.Labels);
-                public override int GetHashCode() {
-                    var hash = new HashCode();
-                    hash.Add(base.GetHashCode());
-                    foreach (var label in Labels.OrderBy(static x => x, StringComparer.Ordinal)) { hash.Add(label); }
-                    return hash.ToHashCode();
-                }
-            }
-
-            public readonly record struct StructFixed(ImmutableArray<byte> Bytes) {
-                public bool Equals(StructFixed other) => Bytes.AsSpan().SequenceEqual(other.Bytes.AsSpan());
-                public override int GetHashCode() {
-                    var hash = new HashCode();
-                    foreach (var b in Bytes.AsSpan()) { hash.Add(b); }
-                    return hash.ToHashCode();
-                }
-            }
-            """;
-
-        var compilation = Compiler.Compile(source);
-        var warningsOrErrors = compilation.GetDiagnostics()
-            .Where(static d => d.Severity is DiagnosticSeverity.Error or DiagnosticSeverity.Warning)
+        var compilation = Compiler.Compile(s_silentRecords[name]);
+        var compilerDiagnostics = compilation.GetDiagnostics()
+            .Where(static diagnostic => diagnostic.Severity is DiagnosticSeverity.Error or DiagnosticSeverity.Warning)
             .ToList();
-        Assert.IsEmpty(warningsOrErrors, string.Join('\n', warningsOrErrors));
+        Assert.IsEmpty(compilerDiagnostics, string.Join('\n', compilerDiagnostics));
 
-        var findings = await Compiler.FindingsAsync(source, testContext.CancellationToken);
-        Assert.IsEmpty(findings.Where(static d => d.Id is "WD6001" or "WD6002"), string.Join('\n', findings));
+        var diagnostics = await compilation.WithAnalyzers(Compiler.Analyzers).GetAnalyzerDiagnosticsAsync(testContext.CancellationToken);
+        Assert.IsEmpty(diagnostics.Where(static diagnostic => diagnostic.Id is "AD0001" or "WD6001" or "WD6002"), string.Join('\n', diagnostics));
     }
 }

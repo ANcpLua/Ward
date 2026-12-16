@@ -46,7 +46,7 @@ public sealed class WD6002RecordWithImmutableCollectionAnalyzer : WardAnalyzer {
 
     private static bool DefinesRecordEquals(INamedTypeSymbol type) {
         foreach (var member in type.GetMembers(WellKnownMemberNames.ObjectEquals)) {
-            if (member is IMethodSymbol { IsStatic: false, IsImplicitlyDeclared: false, ReturnType.SpecialType: SpecialType.System_Boolean, Parameters.Length: 1 } method &&
+            if (member is IMethodSymbol { IsStatic: false, IsImplicitlyDeclared: false, Arity: 0, ReturnType.SpecialType: SpecialType.System_Boolean, Parameters.Length: 1 } method &&
                 method.Parameters[0].RefKind == RefKind.None &&
                 SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, type)) {
                 return true;

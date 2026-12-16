@@ -25,6 +25,12 @@ public sealed class WD6001ImmutableCollectionReferenceEqualityAnalyzer : WardAna
             return;
         }
 
+        // Only built-in reference equality (OperatorMethod is null) and ImmutableArray<T>'s own operators compare
+        // references; a user-defined operator == on a wrapper type such as EquatableArray<T> defines value equality.
+        if (binary.OperatorMethod is { } opMethod && !symbols.IsImmutableArray(opMethod.ContainingType)) {
+            return;
+        }
+
         var op = binary.OperatorKind == BinaryOperatorKind.Equals ? "==" : "!=";
         AnalyzePair(context, symbols, binary.Syntax.GetLocation(), op, binary.LeftOperand, binary.RightOperand);
     }
@@ -36,12 +42,17 @@ public sealed class WD6001ImmutableCollectionReferenceEqualityAnalyzer : WardAna
         }
 
         var method = invocation.TargetMethod;
-        if (!string.Equals(method.Name, WellKnownMemberNames.ObjectEquals, StringComparison.Ordinal)) {
+        if (method.ReturnType.SpecialType != SpecialType.System_Boolean ||
+            !string.Equals(method.Name, WellKnownMemberNames.ObjectEquals, StringComparison.Ordinal)) {
             return;
         }
 
         // a.Equals(b)
         if (!method.IsStatic && invocation.Arguments.Length == 1 && invocation.Instance is not null) {
+            if (!symbols.IsReferenceEqualityMethod(method)) {
+                return;
+            }
+
             AnalyzePair(context, symbols, invocation.Syntax.GetLocation(), "Equals", invocation.Instance, invocation.Arguments[0].Value);
             return;
         }
@@ -69,23 +80,28 @@ public sealed class WD6001ImmutableCollectionReferenceEqualityAnalyzer : WardAna
         string operationName,
         IOperation leftOperand,
         IOperation rightOperand) {
-        if (!TryUnwrapNonNullOrDefault(leftOperand, out var left) || !TryUnwrapNonNullOrDefault(rightOperand, out var right)) {
+        if (!TryUnwrapNonNullOrDefault(symbols, leftOperand, out var left) ||
+            !TryUnwrapNonNullOrDefault(symbols, rightOperand, out var right)) {
             return;
         }
 
-        if (!TryMatchComparison(symbols, left.Type, right.Type, out var kind, out var displayType)) {
+        if (!TryMatchComparison(context.Compilation, symbols, left.Type, right.Type, out var kind, out var displayType)) {
             return;
         }
 
+        var nullableArray =
+            (ImmutableCollections.IsNullableValueType(left.Type) && symbols.IsImmutableArray(left.Type)) ||
+            (ImmutableCollections.IsNullableValueType(right.Type) && symbols.IsImmutableArray(right.Type));
         context.ReportDiagnostic(Diagnostic.Create(
             Descriptors.WD6001,
             location,
             operationName,
             displayType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
-            ImmutableCollections.ComparisonFix(kind)));
+            ImmutableCollections.ComparisonFix(kind, nullableArray)));
     }
 
     private static bool TryMatchComparison(
+        Compilation compilation,
         ImmutableCollections symbols,
         ITypeSymbol? leftType,
         ITypeSymbol? rightType,
@@ -94,58 +110,124 @@ public sealed class WD6001ImmutableCollectionReferenceEqualityAnalyzer : WardAna
         var leftMatched = symbols.TryClassify(leftType, out var leftKind, out var leftNamed);
         var rightMatched = symbols.TryClassify(rightType, out var rightKind, out var rightNamed);
 
-        if (leftMatched && TryMatchSide(symbols, leftKind, leftNamed, rightMatched, rightKind, rightType, out kind, out displayType)) {
-            return true;
-        }
-
-        if (rightMatched && TryMatchSide(symbols, rightKind, rightNamed, leftMatched, leftKind, leftType, out kind, out displayType)) {
-            return true;
-        }
-
-        kind = default;
-        displayType = null!;
-        return false;
-    }
-
-    private static bool TryMatchSide(
-        ImmutableCollections symbols,
-        ImmutableCollectionKind primaryKind,
-        INamedTypeSymbol primaryType,
-        bool otherIsImmutable,
-        ImmutableCollectionKind otherKind,
-        ITypeSymbol? otherType,
-        out ImmutableCollectionKind kind,
-        out INamedTypeSymbol displayType) {
-        if (!symbols.IsCompatibleOther(primaryKind, primaryType, otherType)) {
+        if (!leftMatched && !rightMatched) {
             kind = default;
             displayType = null!;
             return false;
         }
 
-        kind = primaryKind == ImmutableCollectionKind.ImmutableArray && (!otherIsImmutable || otherKind != ImmutableCollectionKind.ImmutableArray)
+        // Never suggest order-dependent SequenceEqual when either side is an unordered Dictionary or Set.
+        if (leftMatched && rightMatched) {
+            if (leftKind == ImmutableCollectionKind.Dictionary || rightKind == ImmutableCollectionKind.Dictionary) {
+                if (leftKind != ImmutableCollectionKind.Dictionary || rightKind != ImmutableCollectionKind.Dictionary ||
+                    !symbols.IsCompatibleOther(compilation, ImmutableCollectionKind.Dictionary, leftNamed, rightType)) {
+                    kind = default;
+                    displayType = null!;
+                    return false;
+                }
+
+                kind = ImmutableCollectionKind.Dictionary;
+                displayType = leftNamed;
+                return true;
+            }
+
+            if (leftKind == ImmutableCollectionKind.Set && symbols.IsCompatibleOther(compilation, ImmutableCollectionKind.Set, leftNamed, rightType)) {
+                kind = ImmutableCollectionKind.Set;
+                displayType = leftNamed;
+                return true;
+            }
+
+            if (rightKind == ImmutableCollectionKind.Set && symbols.IsCompatibleOther(compilation, ImmutableCollectionKind.Set, rightNamed, leftType)) {
+                kind = ImmutableCollectionKind.Set;
+                displayType = rightNamed;
+                return true;
+            }
+
+            if (leftKind == ImmutableCollectionKind.Set || rightKind == ImmutableCollectionKind.Set) {
+                kind = default;
+                displayType = null!;
+                return false;
+            }
+
+            if (symbols.IsCompatibleOther(compilation, leftKind, leftNamed, rightType)) {
+                kind = leftKind == ImmutableCollectionKind.ImmutableArray &&
+                       rightKind == ImmutableCollectionKind.ImmutableArray &&
+                       SymbolEqualityComparer.Default.Equals(leftNamed.TypeArguments[0], rightNamed.TypeArguments[0])
+                    ? ImmutableCollectionKind.ImmutableArray
+                    : ImmutableCollectionKind.Sequence;
+                displayType = leftNamed;
+                return true;
+            }
+
+            if (symbols.IsCompatibleOther(compilation, rightKind, rightNamed, leftType)) {
+                kind = ImmutableCollectionKind.Sequence;
+                displayType = rightNamed;
+                return true;
+            }
+
+            kind = default;
+            displayType = null!;
+            return false;
+        }
+
+        var primaryKind = leftMatched ? leftKind : rightKind;
+        var primaryType = leftMatched ? leftNamed : rightNamed;
+        var otherType = leftMatched ? rightType : leftType;
+
+        if (!symbols.IsCompatibleOther(compilation, primaryKind, primaryType, otherType)) {
+            kind = default;
+            displayType = null!;
+            return false;
+        }
+
+        kind = primaryKind == ImmutableCollectionKind.ImmutableArray
             ? ImmutableCollectionKind.Sequence
             : primaryKind;
         displayType = primaryType;
         return true;
     }
 
-    private static bool TryUnwrapNonNullOrDefault(IOperation operation, out IOperation unwrapped) {
-        unwrapped = operation;
-        while (true) {
-            if (unwrapped is IConversionOperation { IsImplicit: true } conversion) {
-                unwrapped = conversion.Operand;
-            } else if (unwrapped is IParenthesizedOperation parenthesized) {
-                unwrapped = parenthesized.Operand;
-            } else {
-                break;
-            }
-        }
-
-        if (unwrapped is IDefaultValueOperation || unwrapped.ConstantValue is { HasValue: true, Value: null }) {
+    private static bool TryUnwrapNonNullOrDefault(ImmutableCollections symbols, IOperation operation, out IOperation unwrapped) {
+        if (IsNullOrDefaultValue(symbols, operation)) {
+            unwrapped = operation;
             return false;
         }
 
-        // `new ImmutableArray<T>()` produces default(ImmutableArray<T>), checking IsDefault.
-        return unwrapped is not IObjectCreationOperation { Arguments.IsEmpty: true, Initializer: null, Type.IsValueType: true };
+        unwrapped = operation;
+        while (true) {
+            if (unwrapped is IConversionOperation { IsImplicit: true, Conversion.IsUserDefined: false } conversion) {
+                unwrapped = conversion.Operand;
+            } else if (unwrapped is IConversionOperation { Conversion.IsUserDefined: false } interfaceCast &&
+                       symbols.IsEquatableOfImmutableArray(interfaceCast.Type)) {
+                unwrapped = interfaceCast.Operand;
+            } else if (unwrapped is IParenthesizedOperation parenthesized) {
+                unwrapped = parenthesized.Operand;
+            } else {
+                return true;
+            }
+        }
+    }
+
+    private static bool IsNullOrDefaultValue(ImmutableCollections symbols, IOperation operation) {
+        var current = operation;
+        while (true) {
+            if (current.ConstantValue is { HasValue: true, Value: null } || current is IDefaultValueOperation) {
+                return true;
+            }
+
+            // `new ImmutableArray<T>()` produces default(ImmutableArray<T>), checking IsDefault.
+            if (current is IObjectCreationOperation { Arguments.IsEmpty: true, Initializer: null } created &&
+                symbols.IsImmutableArray(created.Type)) {
+                return true;
+            }
+
+            if (current is IParenthesizedOperation parenthesized) {
+                current = parenthesized.Operand;
+            } else if (current is IConversionOperation { Conversion.IsUserDefined: false } conversion) {
+                current = conversion.Operand;
+            } else {
+                return false;
+            }
+        }
     }
 }

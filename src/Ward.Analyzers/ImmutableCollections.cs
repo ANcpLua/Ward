@@ -20,6 +20,7 @@ internal sealed class ImmutableCollections {
     private readonly INamedTypeSymbol? _readOnlyDictionaryOfKV;
     private readonly INamedTypeSymbol? _dictionaryOfKV;
     private readonly INamedTypeSymbol? _equalityComparerOfT;
+    private readonly INamedTypeSymbol? _equatableOfT;
 
     private ImmutableCollections(
         INamedTypeSymbol? immutableArray,
@@ -29,7 +30,8 @@ internal sealed class ImmutableCollections {
         INamedTypeSymbol? enumerableOfT,
         INamedTypeSymbol? readOnlyDictionaryOfKV,
         INamedTypeSymbol? dictionaryOfKV,
-        INamedTypeSymbol? equalityComparerOfT) {
+        INamedTypeSymbol? equalityComparerOfT,
+        INamedTypeSymbol? equatableOfT) {
         _immutableArray = immutableArray;
         _sequences = sequences;
         _sets = sets;
@@ -38,6 +40,7 @@ internal sealed class ImmutableCollections {
         _readOnlyDictionaryOfKV = readOnlyDictionaryOfKV;
         _dictionaryOfKV = dictionaryOfKV;
         _equalityComparerOfT = equalityComparerOfT;
+        _equatableOfT = equatableOfT;
     }
 
     public static ImmutableCollections? TryCreate(Compilation compilation) {
@@ -74,8 +77,14 @@ internal sealed class ImmutableCollections {
             enumerableOfT.TypeKind == TypeKind.Error ? null : enumerableOfT,
             compilation.GetTypeByMetadataName("System.Collections.Generic.IReadOnlyDictionary`2"),
             compilation.GetTypeByMetadataName("System.Collections.Generic.IDictionary`2"),
-            compilation.GetTypeByMetadataName("System.Collections.Generic.EqualityComparer`1"));
+            compilation.GetTypeByMetadataName("System.Collections.Generic.EqualityComparer`1"),
+            compilation.GetTypeByMetadataName("System.IEquatable`1"));
     }
+
+    public bool IsImmutableArray(ITypeSymbol? type) =>
+        _immutableArray is not null &&
+        UnwrapNullable(type) is INamedTypeSymbol named &&
+        SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, _immutableArray);
 
     public bool TryClassify(ITypeSymbol? type, out ImmutableCollectionKind kind, out INamedTypeSymbol namedType) {
         if (UnwrapNullable(type) is INamedTypeSymbol named) {
@@ -110,38 +119,97 @@ internal sealed class ImmutableCollections {
         return false;
     }
 
-    public bool IsDefaultEqualityComparer(IOperation? instance) =>
-        _equalityComparerOfT is not null &&
-        instance is IPropertyReferenceOperation { Property.Name: "Default", Member.ContainingType: INamedTypeSymbol comparerType } &&
-        SymbolEqualityComparer.Default.Equals(comparerType.OriginalDefinition, _equalityComparerOfT);
+    /// <summary>
+    /// Whether a 1-parameter `Equals` method performs reference equality (rather than a user-defined override
+    /// or overload on a value-equatable wrapper such as `EquatableArray&lt;T&gt;`).
+    /// </summary>
+    public bool IsReferenceEqualityMethod(IMethodSymbol method) {
+        var containing = method.ContainingType;
+        if (containing.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType) {
+            return true;
+        }
 
-    public bool IsCompatibleOther(ImmutableCollectionKind kind, INamedTypeSymbol immutableType, ITypeSymbol? otherType) {
+        var definition = containing.OriginalDefinition;
+        if (definition.SpecialType == SpecialType.System_Nullable_T) {
+            return true;
+        }
+
+        if (_immutableArray is not null && SymbolEqualityComparer.Default.Equals(definition, _immutableArray)) {
+            return true;
+        }
+
+        return IsEquatableOfImmutableArray(containing);
+    }
+
+    public bool IsEquatableOfImmutableArray(ITypeSymbol? type) =>
+        _equatableOfT is not null &&
+        type is INamedTypeSymbol named &&
+        SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, _equatableOfT) &&
+        named.TypeArguments.Length == 1 &&
+        IsImmutableArray(named.TypeArguments[0]);
+
+    public bool IsDefaultEqualityComparer(IOperation? instance) {
+        if (_equalityComparerOfT is null || instance is null) {
+            return false;
+        }
+
+        var current = instance;
+        while (true) {
+            if (current is IParenthesizedOperation parenthesized) {
+                current = parenthesized.Operand;
+            } else if (current is IConversionOperation { Conversion.IsUserDefined: false } conversion) {
+                current = conversion.Operand;
+            } else {
+                break;
+            }
+        }
+
+        return current is IPropertyReferenceOperation { Property.Name: "Default", Property.ContainingType: INamedTypeSymbol comparerType } &&
+               SymbolEqualityComparer.Default.Equals(comparerType.OriginalDefinition, _equalityComparerOfT);
+    }
+
+    public bool IsCompatibleOther(Compilation compilation, ImmutableCollectionKind kind, INamedTypeSymbol immutableType, ITypeSymbol? otherType) {
         var other = UnwrapNullable(otherType);
         if (other is null) {
             return false;
         }
 
         if (kind is ImmutableCollectionKind.ImmutableArray or ImmutableCollectionKind.Sequence or ImmutableCollectionKind.Set) {
-            if (immutableType.TypeArguments.Length != 1 || _enumerableOfT is null) {
-                return false;
-            }
-
-            var expectedEnumerable = _enumerableOfT.Construct(immutableType.TypeArguments[0]);
-            return SyntaxFacts.Implements(other, expectedEnumerable);
+            return _enumerableOfT is not null &&
+                   ImplementsCovariantEnumerable(compilation, other, immutableType.TypeArguments[0]);
         }
 
-        if (kind == ImmutableCollectionKind.Dictionary) {
-            if (immutableType.TypeArguments.Length != 2) {
-                return false;
-            }
+        var keyType = immutableType.TypeArguments[0];
+        var valueType = immutableType.TypeArguments[1];
+        if (_readOnlyDictionaryOfKV is not null &&
+            SyntaxFacts.Implements(other, _readOnlyDictionaryOfKV.Construct(keyType, valueType))) {
+            return true;
+        }
 
-            if (_readOnlyDictionaryOfKV is not null &&
-                SyntaxFacts.Implements(other, _readOnlyDictionaryOfKV.Construct(immutableType.TypeArguments[0], immutableType.TypeArguments[1]))) {
-                return true;
-            }
+        return _dictionaryOfKV is not null &&
+               SyntaxFacts.Implements(other, _dictionaryOfKV.Construct(keyType, valueType));
+    }
 
-            if (_dictionaryOfKV is not null &&
-                SyntaxFacts.Implements(other, _dictionaryOfKV.Construct(immutableType.TypeArguments[0], immutableType.TypeArguments[1]))) {
+    public static bool IsNullableValueType(ITypeSymbol? type) =>
+        type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T };
+
+    public static string ComparisonFix(ImmutableCollectionKind kind, bool nullableArray) => kind switch {
+        ImmutableCollectionKind.ImmutableArray when nullableArray => "unwrap the nullable array and compare elements with SequenceEqual (or AsSpan().SequenceEqual)",
+        ImmutableCollectionKind.ImmutableArray => "compare elements with SequenceEqual (or AsSpan().SequenceEqual)",
+        ImmutableCollectionKind.Sequence when nullableArray => "unwrap the nullable array and compare elements with SequenceEqual",
+        ImmutableCollectionKind.Sequence => "compare elements with SequenceEqual",
+        ImmutableCollectionKind.Set => "compare elements with SetEquals",
+        ImmutableCollectionKind.Dictionary => "compare Count and each key-value entry",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
+    };
+
+    private bool ImplementsCovariantEnumerable(Compilation compilation, ITypeSymbol candidate, ITypeSymbol expectedElement) {
+        if (MatchesEnumerable(compilation, candidate, expectedElement)) {
+            return true;
+        }
+
+        foreach (var iface in candidate.AllInterfaces) {
+            if (MatchesEnumerable(compilation, iface, expectedElement)) {
                 return true;
             }
         }
@@ -149,13 +217,20 @@ internal sealed class ImmutableCollections {
         return false;
     }
 
-    public static string ComparisonFix(ImmutableCollectionKind kind) => kind switch {
-        ImmutableCollectionKind.ImmutableArray => "compare elements with SequenceEqual (or AsSpan().SequenceEqual)",
-        ImmutableCollectionKind.Sequence => "compare elements with SequenceEqual",
-        ImmutableCollectionKind.Set => "compare elements with SetEquals",
-        ImmutableCollectionKind.Dictionary => "compare Count and each key-value entry",
-        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
-    };
+    private bool MatchesEnumerable(Compilation compilation, ITypeSymbol type, ITypeSymbol expectedElement) {
+        if (type is not INamedTypeSymbol named ||
+            !SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, _enumerableOfT)) {
+            return false;
+        }
+
+        var element = named.TypeArguments[0];
+        if (SymbolEqualityComparer.Default.Equals(element, expectedElement)) {
+            return true;
+        }
+
+        var conversion = compilation.ClassifyCommonConversion(element, expectedElement);
+        return conversion.IsIdentity || (conversion.IsImplicit && conversion.IsReference);
+    }
 
     private static ITypeSymbol? UnwrapNullable(ITypeSymbol? type) =>
         type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, TypeArguments.Length: 1 } nullable

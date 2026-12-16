@@ -425,12 +425,13 @@ internal static class Catalog {
                   if (left.SequenceEqual(right)) { return; }
                   """,
             Fix: [
-                "For ordered immutable collections (`ImmutableList<T>`, `ImmutableArray<T>`, `ImmutableQueue<T>`, `ImmutableStack<T>`, `IImmutableList<T>`, `IImmutableQueue<T>`, `IImmutableStack<T>`), compare elements with `left.SequenceEqual(right)` (or `!left.SequenceEqual(right)` for `!=`). On `ImmutableArray<T>` where `T` implements `IEquatable<T>`, `left.AsSpan().SequenceEqual(right.AsSpan())` avoids allocation and handles `default` without throwing; otherwise pass `EqualityComparer<T>.Default` or guard `IsDefault`. For nullable references, guard `null` first (`ReferenceEquals(left, right) || (left is not null && right is not null && left.SequenceEqual(right))`).",
+                "Compare elements by content: use `SequenceEqual` (or `AsSpan().SequenceEqual` on `ImmutableArray<T>`) for ordered collections, `SetEquals` for sets, and `Count` with `TryGetValue` for dictionaries.",
+                "For ordered collections (`ImmutableList<T>`, `ImmutableArray<T>`, `ImmutableQueue<T>`, `ImmutableStack<T>`, `IImmutableList<T>`, `IImmutableQueue<T>`, `IImmutableStack<T>`), call `left.SequenceEqual(right)` (or `!left.SequenceEqual(right)` for `!=`). On `ImmutableArray<T>` where `T` implements `IEquatable<T>`, `left.AsSpan().SequenceEqual(right.AsSpan())` avoids allocation and handles `default` without throwing; otherwise pass `EqualityComparer<T>.Default` or guard `IsDefault`. For nullable references, guard `null` first (`ReferenceEquals(left, right) || (left is not null && right is not null && left.SequenceEqual(right))`); for `ImmutableArray<T>?`, unwrap with a pattern (`left is { } l && right is { } r && l.AsSpan().SequenceEqual(r.AsSpan())`, or check both null).",
                 "For sets (`ImmutableHashSet<T>`, `ImmutableSortedSet<T>`, `IImmutableSet<T>`), call `left.SetEquals(right)` so element order does not matter.",
                 "For dictionaries (`ImmutableDictionary<TKey, TValue>`, `ImmutableSortedDictionary<TKey, TValue>`, `IImmutableDictionary<TKey, TValue>`), check `left.Count == right.Count` and verify every key-value entry with `TryGetValue` and `EqualityComparer<TValue>.Default.Equals`.",
                 "If reference identity was actually intended, write `ReferenceEquals(left, right)` for reference types or compare `ImmutableCollectionsMarshal.AsArray(left) == ImmutableCollectionsMarshal.AsArray(right)` for `ImmutableArray<T>`.",
             ],
-            Silent: "Comparisons against `null` or `default` (`list == null`, `array == default`, `new ImmutableArray<T>()`), `object.ReferenceEquals`, `IStructuralEquatable.Equals(other, comparer)`, custom `IEqualityComparer<T>` instances (anything other than `.Default`), list patterns (`items is [1, 2]`), and comparisons against an untyped `object`."),
+            Silent: "Comparisons against `null` or `default` (`list == null`, `array == default`, `new ImmutableArray<T>()`, `(ImmutableArray<T>?)null`), `object.ReferenceEquals`, `IStructuralEquatable.Equals(other, comparer)`, custom `IEqualityComparer<T>` instances (anything other than `.Default`), user-defined `operator ==` or `Equals` on wrapper types (such as `EquatableArray<T>`), list patterns (`items is [1, 2]`), and comparisons against an untyped `object`."),
         new(
             Id: "WD6002",
             OldId: "",
@@ -458,7 +459,7 @@ internal static class Catalog {
                   }
                   """,
             Fix: [
-                "Declare `Equals` and `GetHashCode` on the record comparing the collection by elements (`SequenceEqual` or `AsSpan().SequenceEqual` for ordered collections, `SetEquals` for sets, `Count` and key-value lookup for dictionaries). Use `public bool Equals(T? other)` on a `sealed record`, `public virtual bool Equals(T? other)` on a non-sealed `record class`, and `public bool Equals(T other)` on a `record struct`; on a derived record call `base.Equals(other)` and include `base.GetHashCode()`.",
+                "Declare `Equals` and `GetHashCode` on the record comparing the collection by elements (`SequenceEqual` or `AsSpan().SequenceEqual` for ordered collections, `SetEquals` for sets, `Count` and key-value lookup for dictionaries). Use `public bool Equals(T? other)` on a `sealed record`, `public virtual bool Equals(T? other)` checking `EqualityContract == other.EqualityContract` on a non-sealed `record class`, and `public bool Equals(T other)` on a `record struct`; on a derived record call `base.Equals(other)` and include `base.GetHashCode()`.",
                 "Or replace the member type with a value-equatable collection wrapper (such as `EquatableArray<T>`).",
                 "If the type is only a data container and is not compared by value, declare it as a `class` or `struct` instead of a `record`.",
             ],

@@ -14,8 +14,9 @@ src/Ward.Cli/TestProjects.cs       `--skip-tests`: test-ness of the project a bu
 src/Ward.Cli/Generator.cs          `ward gen`: writes the files below from the catalog
 src/Ward.Cli/Scaffold.cs           `ward new`: catalog entry with the next free ID + analyzer skeleton
 src/Ward.Analyzers/Rules/          one analyzer per rule, `WD####NameAnalyzer.cs`; finds the code, nothing else
-src/Ward.Analyzers/AsyncVoid.cs, SqlHoles.cs   detection two rules share: WD2001/WD2005 split async void by
-                                   whether something requires the `void`, WD5001/WD5002 split SQL holes by position
+src/Ward.Analyzers/AsyncVoid.cs, SqlHoles.cs, ImmutableCollections.cs   detection two rules share: WD2001/WD2005 split async void by
+                                   whether something requires the `void`, WD5001/WD5002 split SQL holes by position,
+                                   WD6001/WD6002 share System.Collections.Immutable type lookup
 src/Ward.Analyzers/Descriptors.g.cs   generated: one DiagnosticDescriptor per rule, plus WD0000 (below)
 src/Ward.Analyzers/WardProbeAnalyzer.cs  WD0000, not a rule: "Ward ran on X (N files)" when WardCheck=true
 src/Ward.Analyzers/buildTransitive/   makes the WardCheck property visible to the analyzers, and holds the
@@ -49,7 +50,7 @@ use ANcpLua.Roslyn.Utilities, so the package ships one DLL.
 
 ## Add a rule
 
-1. `dotnet run --project src/Ward.Cli -- new <PascalName> --band <1-5>` adds a catalog entry with the
+1. `dotnet run --project src/Ward.Cli -- new <PascalName> --band <1-6>` adds a catalog entry with the
    next free ID and writes `src/Ward.Analyzers/Rules/WD####<Name>Analyzer.cs`.
 2. Fill every `TODO` of the entry. The message is one sentence without a period (RS1032) and names the
    value at fault through `{0}`; the fix steps are edits an agent can make without knowing intent the
