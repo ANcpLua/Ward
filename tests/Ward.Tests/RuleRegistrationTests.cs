@@ -96,6 +96,14 @@ public sealed class RuleRegistrationTests(TestContext testContext) {
             using System.Data.Common;
             public static class Sql { public static void Use(DbCommand command, string tenant) { command.CommandText = $"SET search_path = {tenant}"; } }
             """,
+        ["WD6001"] = """
+            using System.Collections.Immutable;
+            public static class Lists { public static bool Same(ImmutableList<int> left, ImmutableList<int> right) => left == right; }
+            """,
+        ["WD6002"] = """
+            using System.Collections.Immutable;
+            public sealed record Order(string Id, ImmutableArray<string> Tags);
+            """,
     };
 
     public static IEnumerable<object[]> RuleIds => Catalog.Rules.Select(static rule => new object[] { rule.Id });

@@ -12,7 +12,7 @@ internal static partial class Scaffold {
     public static int Run(string[] args) {
         if (args.Length == 0 || !PascalCase().IsMatch(args[0])) {
             Console.Error.WriteLine("ward new: give a PascalCase name, such as `ward new ResultIgnoredInLoop --band 1`.");
-            Console.Error.WriteLine("Bands: 1 failures and results, 2 async, 3 hidden state, 4 hiding problems from tools, 5 security.");
+            Console.Error.WriteLine("Bands: 1 failures and results, 2 async, 3 hidden state, 4 hiding problems from tools, 5 security, 6 equality.");
             return 2;
         }
 

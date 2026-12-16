@@ -49,3 +49,9 @@ dotnet_diagnostic.WD5001.severity = warning
 
 # WD5002 Quote an interpolated SQL name, or choose it in code. Fix: Quote the name in the hole with an identifier-quoting method: `{QuoteIdentifier(tenant)}`, where `QuoteIdentifier` doubles each `"` and wraps the name in `"`, or the driver's own (`DbCommandBuilder.QuoteIdentifier`).
 dotnet_diagnostic.WD5002.severity = warning
+
+# WD6001 Compare immutable collections by elements, not reference. Fix: For ordered immutable collections (`ImmutableList<T>`, `ImmutableArray<T>`, `ImmutableQueue<T>`, `ImmutableStack<T>`), compare elements with `left.SequenceEqual(right)` (or `!left.SequenceEqual(right)` for `!=`). On `ImmutableArray<T>` where `T` implements `IEquatable<T>`, `left.AsSpan().SequenceEqual(right.AsSpan())` avoids allocation and handles `default` without throwing; otherwise pass `EqualityComparer<T>.Default` or guard `IsDefault`. For nullable references, guard `null` first (`ReferenceEquals(left, right) || (left is not null && right is not null && left.SequenceEqual(right))`).
+dotnet_diagnostic.WD6001.severity = warning
+
+# WD6002 Override Equals on a record with an immutable collection. Fix: Declare `Equals` and `GetHashCode` on the record comparing the collection by elements (`SequenceEqual` or `AsSpan().SequenceEqual` for ordered collections, `SetEquals` for sets, `Count` and key-value lookup for dictionaries). Use `public bool Equals(T? other)` on a `sealed record`, `public virtual bool Equals(T? other)` on a non-sealed `record class`, and `public bool Equals(T other)` on a `record struct`; on a derived record call `base.Equals(other)` and include `base.GetHashCode()`.
+dotnet_diagnostic.WD6002.severity = warning

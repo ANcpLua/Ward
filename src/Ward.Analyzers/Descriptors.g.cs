@@ -182,6 +182,28 @@ internal static class Descriptors {
         description: "An interpolated string assigned to `CommandText` of a `DbCommand` or `IDbCommand` with a string hole outside value position and outside single quotes: a name (`FROM {table}`, `\"{column}\"`, `{alias}.id`), the unquoted value of a `SET name = …` or `SET name TO …` statement (`SET search_path = {schema}`), or any other SQL text, unless the hole is fixed in code. Fix: Quote the name in the hole with an identifier-quoting method: `{QuoteIdentifier(tenant)}`, where `QuoteIdentifier` doubles each `\"` and wraps the name in `\"`, or the driver's own (`DbCommandBuilder.QuoteIdentifier`).",
         helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD5002.md");
 
+    /// <summary>WD6001: Compare immutable collections by elements, not reference.</summary>
+    internal static readonly DiagnosticDescriptor WD6001 = new(
+        id: "WD6001",
+        title: "Compare immutable collections by elements, not reference",
+        messageFormat: "'{0}' compares {1} by reference, not by elements; {2} (ward explain WD6001)",
+        category: "Equality",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "`==`, `!=`, `.Equals(...)`, `object.Equals(...)` and `EqualityComparer<T>.Default.Equals(...)` comparing two `System.Collections.Immutable` collections (`ImmutableArray<T>`, `ImmutableList<T>`, `ImmutableHashSet<T>`, `ImmutableSortedSet<T>`, `ImmutableDictionary<TKey, TValue>`, `ImmutableSortedDictionary<TKey, TValue>`, `ImmutableQueue<T>`, `ImmutableStack<T>`, and their `IImmutable*` interfaces), or one against a compatible sequence or dictionary. Fix: For ordered immutable collections (`ImmutableList<T>`, `ImmutableArray<T>`, `ImmutableQueue<T>`, `ImmutableStack<T>`), compare elements with `left.SequenceEqual(right)` (or `!left.SequenceEqual(right)` for `!=`). On `ImmutableArray<T>` where `T` implements `IEquatable<T>`, `left.AsSpan().SequenceEqual(right.AsSpan())` avoids allocation and handles `default` without throwing; otherwise pass `EqualityComparer<T>.Default` or guard `IsDefault`. For nullable references, guard `null` first (`ReferenceEquals(left, right) || (left is not null && right is not null && left.SequenceEqual(right))`).",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD6001.md");
+
+    /// <summary>WD6002: Override Equals on a record with an immutable collection.</summary>
+    internal static readonly DiagnosticDescriptor WD6002 = new(
+        id: "WD6002",
+        title: "Override Equals on a record with an immutable collection",
+        messageFormat: "Record '{0}' compares '{1}' ({2}) by reference, not by elements; override Equals and GetHashCode or use a value-equatable collection (ward explain WD6002)",
+        category: "Equality",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "A `record` or `record struct` that declares an instance property, primary constructor parameter or field of a `System.Collections.Immutable` collection type (`ImmutableArray<T>`, `ImmutableList<T>`, `ImmutableHashSet<T>`, `ImmutableSortedSet<T>`, `ImmutableDictionary<TKey, TValue>`, `ImmutableSortedDictionary<TKey, TValue>`, `ImmutableQueue<T>`, `ImmutableStack<T>`, and their `IImmutable*` interfaces) without declaring its own `Equals` method. Fix: Declare `Equals` and `GetHashCode` on the record comparing the collection by elements (`SequenceEqual` or `AsSpan().SequenceEqual` for ordered collections, `SetEquals` for sets, `Count` and key-value lookup for dictionaries). Use `public bool Equals(T? other)` on a `sealed record`, `public virtual bool Equals(T? other)` on a non-sealed `record class`, and `public bool Equals(T other)` on a `record struct`; on a derived record call `base.Equals(other)` and include `base.GetHashCode()`.",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD6002.md");
+
     /// <summary>WD0000: not a rule; `ward check` reads it to tell a clean build from one where Ward did not run.</summary>
     internal static readonly DiagnosticDescriptor WD0000 = new(
         id: "WD0000",

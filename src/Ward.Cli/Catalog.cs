@@ -9,7 +9,7 @@ internal enum Level { Warning, Error }
 /// the CLI's output. `ward gen` writes the files; the analyzer class only finds the code.
 /// </summary>
 /// <param name="Id">WD + four digits. Bands: 1xxx failures and results, 2xxx async, 3xxx hidden state,
-/// 4xxx hiding a problem from the tools, 5xxx security.</param>
+/// 4xxx hiding a problem from the tools, 5xxx security, 6xxx equality.</param>
 /// <param name="OldId">The ANcpLua.Analyzers ID it came from (as of b457a07), or empty for a rule new in Ward.</param>
 /// <param name="Name">PascalCase name; the analyzer class is `{Name}Analyzer` in src/Ward.Analyzers/Rules.</param>
 /// <param name="Message">Descriptor message format; one sentence, no period, `{0}`… filled by the analyzer.</param>
@@ -404,6 +404,65 @@ internal static class Catalog {
                 "For a PostgreSQL setting, pass the value as a parameter through `SELECT set_config('search_path', @tenant, false)` instead of `SET`.",
             ],
             Silent: "Holes in value position, which are WD5001's, and so is every hole inside a single-quoted literal (`SET search_path = '{schema}'`, `'{file}.json'`); holes that are not strings (`LIMIT {limit}`); constants; static members (SQL shape decided in code, such as a generated column list); calls to a method named `Quote…` or `Escape…`, though not one from the System namespaces other than `DbCommandBuilder.QuoteIdentifier` (`Regex.Escape` quotes nothing for SQL); a `switch` or `?:` whose every result is a constant; `string.Join` or `string.Concat` over such text (`{string.Join(\", \", Columns)}`); a call with constant arguments to a local function, or a private or static method of the same type in the same file, whose returned text interpolates only its parameters, constants and static readonly fields (`{At(\"metric_points\")}`); a local that nothing in its member writes after an initializer of these kinds (`var source = Quote(schema) + \".\" + Quote(table);`), where a write is `=`, `+=`, a deconstruction, `out`, `ref` or `++`; and SQL built elsewhere and assigned as a variable."),
+        new(
+            Id: "WD6001",
+            OldId: "",
+            Name: "ImmutableCollectionReferenceEquality",
+            Category: "Equality",
+            Level: Level.Warning,
+            Title: "Compare immutable collections by elements, not reference",
+            Message: "'{0}' compares {1} by reference, not by elements; {2}",
+            Catches: "`==`, `!=`, `.Equals(...)`, `object.Equals(...)` and `EqualityComparer<T>.Default.Equals(...)` comparing two `System.Collections.Immutable` collections (`ImmutableArray<T>`, `ImmutableList<T>`, `ImmutableHashSet<T>`, `ImmutableSortedSet<T>`, `ImmutableDictionary<TKey, TValue>`, `ImmutableSortedDictionary<TKey, TValue>`, `ImmutableQueue<T>`, `ImmutableStack<T>`, and their `IImmutable*` interfaces), or one against a compatible sequence or dictionary.",
+            Why: "Despite `Immutable` in the name, `ImmutableList<T>` inherits reference equality from `object`, and `ImmutableArray<T>` compares only its backing array reference. Agents compare two collections with `==` or `.Equals()` expecting value equality, and two collections with identical elements evaluate as not equal.",
+            Bad: """
+                 ImmutableList<int> left = [1, 2];
+                 ImmutableList<int> right = [1, 2];
+                 if (left == right) { return; }
+                 """,
+            Good: """
+                  ImmutableList<int> left = [1, 2];
+                  ImmutableList<int> right = [1, 2];
+                  if (left.SequenceEqual(right)) { return; }
+                  """,
+            Fix: [
+                "For ordered immutable collections (`ImmutableList<T>`, `ImmutableArray<T>`, `ImmutableQueue<T>`, `ImmutableStack<T>`), compare elements with `left.SequenceEqual(right)` (or `!left.SequenceEqual(right)` for `!=`). On `ImmutableArray<T>` where `T` implements `IEquatable<T>`, `left.AsSpan().SequenceEqual(right.AsSpan())` avoids allocation and handles `default` without throwing; otherwise pass `EqualityComparer<T>.Default` or guard `IsDefault`. For nullable references, guard `null` first (`ReferenceEquals(left, right) || (left is not null && right is not null && left.SequenceEqual(right))`).",
+                "For sets (`ImmutableHashSet<T>`, `ImmutableSortedSet<T>`, `IImmutableSet<T>`), call `left.SetEquals(right)` so element order does not matter.",
+                "For dictionaries (`ImmutableDictionary<TKey, TValue>`, `ImmutableSortedDictionary<TKey, TValue>`, `IImmutableDictionary<TKey, TValue>`), check `left.Count == right.Count` and verify every key-value entry with `TryGetValue` and `EqualityComparer<TValue>.Default.Equals`.",
+                "If reference identity was actually intended, write `ReferenceEquals(left, right)` for reference types or compare `ImmutableCollectionsMarshal.AsArray(left) == ImmutableCollectionsMarshal.AsArray(right)` for `ImmutableArray<T>`.",
+            ],
+            Silent: "Comparisons against `null` or `default` (`list == null`, `array == default`, `new ImmutableArray<T>()`), `object.ReferenceEquals`, `IStructuralEquatable.Equals(other, comparer)`, custom `IEqualityComparer<T>` instances (anything other than `.Default`), list patterns (`items is [1, 2]`), and comparisons against an untyped `object`."),
+        new(
+            Id: "WD6002",
+            OldId: "",
+            Name: "RecordWithImmutableCollection",
+            Category: "Equality",
+            Level: Level.Warning,
+            Title: "Override Equals on a record with an immutable collection",
+            Message: "Record '{0}' compares '{1}' ({2}) by reference, not by elements; override Equals and GetHashCode or use a value-equatable collection",
+            Catches: "A `record` or `record struct` that declares an instance property, primary constructor parameter or field of a `System.Collections.Immutable` collection type (`ImmutableArray<T>`, `ImmutableList<T>`, `ImmutableHashSet<T>`, `ImmutableSortedSet<T>`, `ImmutableDictionary<TKey, TValue>`, `ImmutableSortedDictionary<TKey, TValue>`, `ImmutableQueue<T>`, `ImmutableStack<T>`, and their `IImmutable*` interfaces) without declaring its own `Equals` method.",
+            Why: "Records synthesize value equality by comparing every instance field with `EqualityComparer<TField>.Default`, which on `ImmutableArray<T>` and `ImmutableList<T>` compares references instead of elements. Agents put immutable collections in records assuming the record gives them value equality, silently breaking `==`, dictionary lookups, test assertions and incremental generator caching.",
+            Bad: """
+                 public sealed record Order(string Id, ImmutableArray<string> Tags);
+                 """,
+            Good: """
+                  public sealed record Order(string Id, ImmutableArray<string> Tags) {
+                      public bool Equals(Order? other) =>
+                          other is not null && Id == other.Id && Tags.AsSpan().SequenceEqual(other.Tags.AsSpan());
+
+                      public override int GetHashCode() {
+                          var hash = new HashCode();
+                          hash.Add(Id);
+                          foreach (var tag in Tags.AsSpan()) { hash.Add(tag); }
+                          return hash.ToHashCode();
+                      }
+                  }
+                  """,
+            Fix: [
+                "Declare `Equals` and `GetHashCode` on the record comparing the collection by elements (`SequenceEqual` or `AsSpan().SequenceEqual` for ordered collections, `SetEquals` for sets, `Count` and key-value lookup for dictionaries). Use `public bool Equals(T? other)` on a `sealed record`, `public virtual bool Equals(T? other)` on a non-sealed `record class`, and `public bool Equals(T other)` on a `record struct`; on a derived record call `base.Equals(other)` and include `base.GetHashCode()`.",
+                "Or replace the member type with a value-equatable collection wrapper (such as `EquatableArray<T>`).",
+                "If the type is only a data container and is not compared by value, declare it as a `class` or `struct` instead of a `record`.",
+            ],
+            Silent: "Records that already declare their own `Equals(TRecord)` (including in another `partial` declaration), computed properties with no backing field, static fields and properties, derived records that only forward the parameter to `: base(...)`, and non-record classes and structs."),
         // `ward new` inserts a rule above this line.
     ];
 

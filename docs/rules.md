@@ -20,6 +20,8 @@
 | [WD4002](rules/WD4002.md) | warning | Give a suppression its reason | new |
 | [WD5001](rules/WD5001.md) | warning | Pass SQL values as parameters | AL1306 |
 | [WD5002](rules/WD5002.md) | warning | Quote an interpolated SQL name, or choose it in code | new |
+| [WD6001](rules/WD6001.md) | warning | Compare immutable collections by elements, not reference | new |
+| [WD6002](rules/WD6002.md) | warning | Override Equals on a record with an immutable collection | new |
 
 ## ANcpLua.Analyzers rules that did not come along
 
