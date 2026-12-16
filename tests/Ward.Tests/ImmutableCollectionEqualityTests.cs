@@ -30,7 +30,7 @@ public sealed class ImmutableCollectionEqualityTests(TestContext testContext) {
             using System.Collections.Generic;
             using System.Collections.Immutable;
             public static class Check { public static bool Same(ImmutableArray<int> a, ImmutableArray<int> b) => EqualityComparer<ImmutableArray<int>>.Default.Equals(a, b); }
-            """, "EqualityComparer.Default.Equals", "SequenceEqual (or AsSpan().SequenceEqual)"),
+            """, "EqualityComparer<T>.Default.Equals", "SequenceEqual (or AsSpan().SequenceEqual)"),
         ["NullableImmutableArrayOp"] = ("""
             using System.Collections.Immutable;
             public static class Check { public static bool Same(ImmutableArray<int>? a, ImmutableArray<int> b) => a == b; }
@@ -55,7 +55,7 @@ public sealed class ImmutableCollectionEqualityTests(TestContext testContext) {
             using System.Collections.Generic;
             using System.Collections.Immutable;
             public static class Check { public static bool Same(ImmutableList<int> a, ImmutableList<int> b) => EqualityComparer<ImmutableList<int>>.Default.Equals(a, b); }
-            """, "EqualityComparer.Default.Equals", "compare elements with SequenceEqual"),
+            """, "EqualityComparer<T>.Default.Equals", "compare elements with SequenceEqual"),
         ["IImmutableListOp"] = ("""
             using System.Collections.Immutable;
             public static class Check { public static bool Same(IImmutableList<int> a, IImmutableList<int> b) => a == b; }

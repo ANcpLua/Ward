@@ -25,11 +25,8 @@ public sealed class WD6002RecordWithImmutableCollectionAnalyzer : WardAnalyzer {
         foreach (var member in type.GetMembers()) {
             // Synthesized record Equals compares every instance field (explicit fields and auto-property /
             // positional-parameter backing fields), and skips static members and computed properties.
-            if (member is not IFieldSymbol { IsStatic: false } field) {
-                continue;
-            }
-
-            if (symbols.Classify(field.Type) == ImmutableCollectionKind.None) {
+            if (member is not IFieldSymbol { IsStatic: false } field ||
+                !symbols.TryClassify(field.Type, out _, out var collectionType)) {
                 continue;
             }
 
@@ -38,14 +35,12 @@ public sealed class WD6002RecordWithImmutableCollectionAnalyzer : WardAnalyzer {
                 continue;
             }
 
-            var displayType = ImmutableCollections.UnwrapNullable(field.Type)!
-                .ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
             context.ReportDiagnostic(Diagnostic.Create(
                 Descriptors.WD6002,
                 reportSymbol.Locations[0],
                 type.Name,
                 reportSymbol.Name,
-                displayType));
+                collectionType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)));
         }
     }
 
