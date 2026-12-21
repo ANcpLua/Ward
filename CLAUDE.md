@@ -75,10 +75,10 @@ dotnet artifacts/bin/Ward.Cli/release/ward.dll gen --check   # exit 1 on drift, 
 heavy dotnet test --solution Ward.slnx -c Release --no-build
 ```
 
-The build uses ANcpLua.NET.Sdk 6.0.1 and MSTest.Sdk 4.5.3 (`global.json`; ANcpLua.NET.Sdk is named
-once in `Directory.Build.props`) and .NET SDK 11.0.101. `heavy` (~/.local/bin) runs one heavy step at a
-time on this Mac; exit 75 means retry. `ci.yml` runs the same three steps, and `publish.yml` runs them
-before it packs.
+The build takes ANcpLua.NET.Sdk, MSTest.Sdk and the .NET SDK at the versions in `global.json`;
+`Directory.Build.props` names ANcpLua.NET.Sdk once. `heavy` (~/.local/bin) makes heavy steps on this Mac
+take turns; exit 75 means retry. `ci.yml` runs the same three steps, and `publish.yml` runs them before it
+packs.
 
 ## Tests
 
@@ -113,9 +113,9 @@ VITALS_ANTHROPIC_KEY=anthropic-ref-optimize claude-opus --effort medium "<prompt
 ```
 
 Ask it to build, read the findings through `ward check` and `ward explain`, fix one or two, and say
-which findings helped, which misled, and what `ward` should say differently. The organization's monthly
-limit had about $88 left on 2026-12-11, so one focused run per question; the two runs that day cost
-$0.45 and $0.46 at effort medium (`--output-format json` reports `total_cost_usd`).
+which findings helped, which misled, and what `ward` should say differently. Each run costs money on that
+key, so make it one focused run per question: the two on 2026-12-11 cost $0.45 and $0.46 at effort medium
+(`--output-format json` reports `total_cost_usd`).
 
 Before an agent run, measure: build scratch clones with the analyzer DLL attached through
 `-p:CustomAfterMicrosoftCommonTargets=<file with an Analyzer item>` and count findings per rule. On
