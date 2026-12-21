@@ -44,7 +44,7 @@ WD0000 line exits 5, because a script that reads only the exit code took 0.1.0's
 RS2008 (release tracking) does not look at `Descriptors.g.cs`, which is marked auto-generated, so the
 project has no AnalyzerReleases files; the catalog and the GitHub release notes are the release record.
 
-The analyzers depend on Microsoft.CodeAnalysis 5.12.0 only, the compiler inside .NET SDK 11.0.101
+The analyzers compile against Microsoft.CodeAnalysis.CSharp 5.12.0, the compiler inside .NET SDK 11.0.101
 (`csc.deps.json`, 2026-12-11). A newer pin would fail to load in that compiler with CS9057. They do not
 use ANcpLua.Roslyn.Utilities, so the package ships one DLL.
 
@@ -85,7 +85,7 @@ packs.
 `tests/Ward.Tests` came in 0.1.1, after a debunk of 0.1.0 on 2026-12-11 found what neither the build nor
 `gen --check` shows: WD2001's and WD2003's fixes did not compile in some places they were reported
 (CS0738, CS1996), `ward why "<line>"` waited on an open stdin, `ward check` exited 0 when Ward never ran,
-and an emptied or unregistered analyzer passed the gate. The suite (182 tests on 2026-12-13, about 2 s):
+and an emptied or unregistered analyzer passed the gate. The suite:
 
 - Rules: `Compiler` compiles a case against the test host's .NET runtime, fails the test when the case
   itself does not compile, and runs every `[DiagnosticAnalyzer]` type in Ward.Analyzers.dll. For a rule
@@ -131,13 +131,14 @@ environment, so the file keeps its name), and the GitHub release with both `.nup
 when the tag has a `-`. 0.1.0 was the first version on nuget.org (2026-12-11); 0.0.1-pre to 0.0.3-pre
 exist only as GitHub prereleases.
 
-1. Gate on `main` and push; `ci.yml` runs the same build, `gen --check` and tests on every push.
+1. Gate on `main` and push; `ci.yml` runs the same build, `gen --check` and tests on every push to `main`.
 2. `git tag -a vX.Y.Z -m "..."` and `git push origin vX.Y.Z`.
 3. Watch the run (`gh run watch`), then the flat-container index
    (`https://api.nuget.org/v3-flatcontainer/ancplua.ward/index.json`), which listed new versions some
    minutes after the push for other ANcpLua packages.
 
-0.x says the API and the rule set may still change. `VersionPrefix` in `Directory.Build.props` is the
-next version; local builds carry `-local`, so a local pack never has a published version's number.
+0.x says the API and the rule set may still change. The tag sets a release's version;
+`VersionPrefix` in `Directory.Build.props` counts for local builds, whose `-local` keeps a local pack from
+having a published version's number.
 
-`main` takes commits directly after the gate, pushed at once; there are no pull requests here.
+`main` takes commits directly after the gate, pushed at once; the only pull requests here are Renovate's.
