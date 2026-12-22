@@ -104,6 +104,18 @@ public sealed class RuleRegistrationTests(TestContext testContext) {
             using System.Collections.Immutable;
             public sealed record Order(string Id, ImmutableArray<string> Tags);
             """,
+        ["WD7001"] = """
+            public closed record Pet; public sealed record Cat : Pet; public sealed record Dog : Pet;
+            public static class Pets { public static int Legs(Pet pet) => pet switch { Cat => 4, _ => 0 }; }
+            """,
+        ["WD7002"] = """
+            public closed record Pet; public sealed record Cat : Pet; public sealed record Dog : Pet;
+            public static class Pets { public static void Feed(Pet pet) { switch (pet) { case Cat: break; } } }
+            """,
+        ["WD7003"] = """
+            public sealed record Cat; public sealed record Dog; public union Pet(Cat, Dog);
+            public static class Pets { public static Pet None() => default; }
+            """,
     };
 
     public static IEnumerable<object[]> RuleIds => Catalog.Rules.Select(static rule => new object[] { rule.Id });

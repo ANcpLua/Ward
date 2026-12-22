@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Reflection;
+using System.Runtime.Loader;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -48,6 +49,24 @@ internal static class Compiler {
         var emitted = compilation.Emit(image);
         Assert.IsTrue(emitted.Success, string.Join('\n', emitted.Diagnostics));
         return MetadataReference.CreateFromImage(image.ToArray());
+    }
+
+    /// <summary>The compiled code, ready to run: what it answers is the truth a rule is held to.</summary>
+    public static Assembly Load(Compilation compilation) {
+        using var image = new MemoryStream();
+        var emitted = compilation.Emit(image);
+        Assert.IsTrue(emitted.Success, string.Join('\n', emitted.Diagnostics));
+        image.Position = 0;
+        return new AssemblyLoadContext(null, isCollectible: true).LoadFromStream(image);
+    }
+
+    /// <summary>What a static method answers, or the name of the exception it throws.</summary>
+    public static string Answer(MethodInfo method, params object?[] arguments) {
+        try {
+            return method.Invoke(null, arguments)?.ToString() ?? "null";
+        } catch (TargetInvocationException failure) when (failure.InnerException is not null) {
+            return failure.InnerException.GetType().Name;
+        }
     }
 
     /// <summary>The Ward findings in source that compiles; a case whose source does not compile proves nothing.</summary>

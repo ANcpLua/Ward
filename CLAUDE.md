@@ -17,6 +17,7 @@ src/Ward.Analyzers/Rules/          one analyzer per rule, `WD####NameAnalyzer.cs
 src/Ward.Analyzers/AsyncVoid.cs, SqlHoles.cs, ImmutableCollections.cs   detection two rules share: WD2001/WD2005 split async void by
                                    whether something requires the `void`, WD5001/WD5002 split SQL holes by position,
                                    WD6001/WD6002 share System.Collections.Immutable type lookup
+src/Ward.Analyzers/UnionCases.cs   what a pattern over a union takes, asked by WD7001 and WD7002
 src/Ward.Analyzers/Descriptors.g.cs   generated: one DiagnosticDescriptor per rule, plus WD0000 (below)
 src/Ward.Analyzers/WardProbeAnalyzer.cs  WD0000, not a rule: "Ward ran on X (N files)" when WardCheck=true
 src/Ward.Analyzers/buildTransitive/   makes the WardCheck property visible to the analyzers, and holds the
@@ -30,7 +31,8 @@ tests/Ward.Tests/                  MSTest on Microsoft.Testing.Platform: rules c
 The catalog is the one place a rule's words live, so the build message, the rule page and
 `ward explain` cannot disagree. It sits in the CLI and not in the analyzer so the analyzer DLL holds
 constant descriptors (RS1017 wants constant IDs) and none of the long text. ID bands: 1xxx failures and
-results, 2xxx async, 3xxx hidden state, 4xxx hiding a problem from the tools, 5xxx security, 6xxx equality.
+results, 2xxx async, 3xxx hidden state, 4xxx hiding a problem from the tools, 5xxx security, 6xxx equality,
+7xxx unions.
 
 Each descriptor's message ends with `(ward explain WD####)`, and the .NET 11 SDK prints the help link
 after it (seen in a build on 2026-12-11), so an agent reading a build line finds the fix either way.
@@ -50,7 +52,7 @@ use ANcpLua.Roslyn.Utilities, so the package ships one DLL.
 
 ## Add a rule
 
-1. `dotnet run --project src/Ward.Cli -- new <PascalName> --band <1-6>` adds a catalog entry with the
+1. `dotnet run --project src/Ward.Cli -- new <PascalName> --band <1-7>` adds a catalog entry with the
    next free ID and writes `src/Ward.Analyzers/Rules/WD####<Name>Analyzer.cs`.
 2. Fill every `TODO` of the entry. The message is one sentence without a period (RS1032) and names the
    value at fault through `{0}`; the fix steps are edits an agent can make without knowing intent the

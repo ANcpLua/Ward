@@ -9,7 +9,7 @@ internal enum Level { Warning, Error }
 /// the CLI's output. `ward gen` writes the files; the analyzer class only finds the code.
 /// </summary>
 /// <param name="Id">WD + four digits. Bands: 1xxx failures and results, 2xxx async, 3xxx hidden state,
-/// 4xxx hiding a problem from the tools, 5xxx security, 6xxx equality.</param>
+/// 4xxx hiding a problem from the tools, 5xxx security, 6xxx equality, 7xxx unions.</param>
 /// <param name="OldId">The ANcpLua.Analyzers ID it came from (as of b457a07), or empty for a rule new in Ward.</param>
 /// <param name="Name">PascalCase name; the analyzer class is `{Name}Analyzer` in src/Ward.Analyzers/Rules.</param>
 /// <param name="Message">Descriptor message format; one sentence, no period, `{0}`… filled by the analyzer.</param>
@@ -464,6 +464,74 @@ internal static class Catalog {
                 "If the type is only a data container and is not compared by value, declare it as a `class` or `struct` instead of a `record`.",
             ],
             Silent: "Records that already declare their own `Equals(TRecord)` (including in another `partial` declaration), computed properties with no backing field, static fields and properties, derived records that only forward the parameter to `: base(...)`, and non-record classes and structs."),
+        new(
+            Id: "WD7001",
+            OldId: "",
+            Name: "CatchAllOverUnion",
+            Category: "Unions",
+            Level: Level.Warning,
+            Title: "Name the cases of a union instead of catching them all",
+            Message: "A case added to '{0}' later would land here unnoticed; {1}",
+            Catches: "An arm or label of a `switch` over a C# 15 `union` or `closed` class that would also take a case that does not exist yet: `_`, `default:`, `var x`, `{ }`, `object`, `not Cat`, a base type every case has, or any combination that comes to the same.",
+            Why: "The compiler lists every `switch` expression that misses a new case (CS8509), and that list is how an agent finds the places to change. An agent writes `_ => ...` to make CS8509 go away, and from then on the next case is handled by code written for the others.",
+            Bad: """
+                 public union Pet(Cat, Dog, Fish);
+                 static string Sound(Pet pet) => pet switch { Cat => "meow", _ => "" };
+                 """,
+            Good: """
+                  static string Sound(Pet pet) => pet switch { Cat => "meow", Dog or Fish => "" };
+                  """,
+            Fix: [
+                "Replace the pattern with the cases the message lists; they can be pasted as they are. A `default:` label becomes `case Dog or Fish:`.",
+                "If the arm used a variable (`var pet => pet.Name`), use the switched value in its place.",
+                "If a listed case cannot arrive there, give it an arm of its own that throws `UnreachableException`.",
+            ],
+            Silent: "An arm that throws, because a new case is loud there. An arm with a `when` guard, because the compiler still asks for one that takes the rest. `pet is Cat`, which asks for one case and means one. A switch over anything else: an enum, an `object`, a tuple of two unions."),
+        new(
+            Id: "WD7002",
+            OldId: "",
+            Name: "ForgottenUnionCase",
+            Category: "Unions",
+            Level: Level.Warning,
+            Title: "Give each case of a union a label in a switch statement",
+            Message: "This switch does nothing for {1} of '{0}', and the compiler checks only switch expressions; add a label for each",
+            Catches: "A `switch` statement over a C# 15 `union` or `closed` class with a case that no label ever takes, and without a label that takes all the rest.",
+            Why: "The compiler checks a `switch` expression for missing cases and says nothing about a `switch` statement. An agent that adds a case and builds sees a green build while the statement skips the new case.",
+            Bad: """
+                 public union Pet(Cat, Dog);
+                 static void Feed(Pet pet) { switch (pet) { case Cat: Fish(); break; } }
+                 """,
+            Good: """
+                  static void Feed(Pet pet) { switch (pet) { case Cat: Fish(); break; case Dog: Meat(); break; } }
+                  """,
+            Fix: [
+                "Add a `case` label for each case the message lists, with what the code should do for it.",
+                "Where nothing is to do, write that down: `case Dog: break;`.",
+            ],
+            Silent: "A case that some label takes only in part or behind a `when` guard: it was thought of. A statement with `default:` or another label that takes everything; WD7001 looks at that one. A `switch` expression, which the compiler checks."),
+        new(
+            Id: "WD7003",
+            OldId: "",
+            Name: "EmptyUnion",
+            Category: "Unions",
+            Level: Level.Warning,
+            Title: "Create a union from one of its cases",
+            Message: "This '{0}' holds no case, and a switch that names every case throws on it; create it from a case, or use '{0}?' and null for nothing",
+            Catches: "`default`, `default(Pet)`, `new Pet()` and `new()` where the type is a C# 15 `union`, also as the default value of a parameter.",
+            Why: "`return null` does not compile for a union, so an agent writes `return default` for \"nothing\". That value holds no case. The compiler accepts it, and the first complete `switch` over it throws `SwitchExpressionException`, far from where it was made.",
+            Bad: """
+                 public union Pet(Cat, Dog);
+                 static Pet Find(string name) => name == "Tom" ? new Cat() : default;
+                 """,
+            Good: """
+                  static Pet? Find(string name) => name == "Tom" ? new Cat() : null;
+                  """,
+            Fix: [
+                "For \"nothing\", make the type nullable (`Pet?`) and use `null`; the compiler then asks each switch for a `null` arm.",
+                "If nothing is an outcome of its own, add a case for it to the union.",
+                "Otherwise create the value from the case that is meant.",
+            ],
+            Silent: "`default` for an `out` parameter, which a `Try` method sets when it returns false. `default` of `Pet?` or of a `closed` class, which is `null`. A struct with a `[Union]` attribute of its own, which can give its zero value a meaning."),
         // `ward new` inserts a rule above this line.
     ];
 
@@ -495,7 +563,7 @@ internal static class Catalog {
         new(["AL1407", "AL1408", "AL1409"],
             "The .NET SDK's trim and AOT analyzers own these where a project sets `IsAotCompatible`."),
         new(["AL1500"],
-            "Exhaustive matching over closed hierarchies: C# 15 checks switch expressions over closed types and unions itself, and ancplua-fprog's FP0501 and FP0502 cover switch statements in a functional core. A candidate for a later Ward rule once a measurement shows what both miss."),
+            "Exhaustive matching over closed hierarchies: C# 15 checks switch expressions over closed types and unions itself, and WD7001 and WD7002 cover what it leaves open."),
         new(["AL1501", "AL1502", "AL1503", "AL1504", "AL1505"],
             "Roslyn-author and DuckDB rules: specific to generator code (AL1504 and AL1505 were already removed before b457a07)."),
         new(["AL1600", "AL1601", "AL1602", "AL1603", "AL1604", "AL1605", "AL1606"],

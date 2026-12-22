@@ -1,0 +1,172 @@
+namespace Ward;
+
+/// <summary>Whether a pattern takes the values of a subject: none of them, some, or each one.</summary>
+internal enum Takes { Never, Sometimes, Always }
+
+/// <summary>
+///     The cases of a union or closed class, and what a pattern over it takes. A pattern is a tree of a few kinds
+///     of node, and each kind has one answer below, so how a switch spells a question makes no difference.
+/// </summary>
+internal sealed class UnionCases {
+    private readonly Compilation _compilation;
+    private readonly INamedTypeSymbol _type;
+    private readonly ImmutableArray<ITypeSymbol> _named;
+
+    private UnionCases(Compilation compilation, INamedTypeSymbol type, ImmutableArray<ITypeSymbol> leaves,
+        ImmutableArray<ITypeSymbol> named) {
+        _compilation = compilation;
+        _type = type;
+        _named = named;
+        Leaves = leaves;
+    }
+
+    /// <summary>What a value can be: each case, with a closed class replaced by its own cases.</summary>
+    public ImmutableArray<ITypeSymbol> Leaves { get; }
+
+    public string Name => _type.Name;
+
+    /// <summary>The cases the compiler itself knows for a switched value of this type, or null.</summary>
+    public static UnionCases? Of(ITypeSymbol? type, Compilation compilation, CancellationToken cancellationToken) {
+        if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable) {
+            type = nullable.TypeArguments[0];
+        }
+
+        if (type is not INamedTypeSymbol named || DirectCases(named, cancellationToken) is not { } direct) {
+            return null;
+        }
+
+        var leaves = ImmutableArray.CreateBuilder<ITypeSymbol>();
+        var all = ImmutableArray.CreateBuilder<ITypeSymbol>();
+        Add(direct, leaves, all, cancellationToken);
+        return new UnionCases(compilation, named, leaves.ToImmutable(), all.ToImmutable());
+    }
+
+    private static ImmutableArray<ITypeSymbol>? DirectCases(INamedTypeSymbol type, CancellationToken cancellationToken) {
+        if (type.IsUnion) {
+            return type.UnionCaseTypes;
+        }
+
+        if (type is not { TypeKind: TypeKind.Class, IsClosed: true }) {
+            return null;
+        }
+
+        var derived = type.GetClosedDerivedTypeInfo(cancellationToken);
+        return derived.IsComplete ? [.. derived.ClosedDerivedTypes] : null;
+    }
+
+    private static void Add(ImmutableArray<ITypeSymbol> cases, ImmutableArray<ITypeSymbol>.Builder leaves,
+        ImmutableArray<ITypeSymbol>.Builder all, CancellationToken cancellationToken) {
+        foreach (var @case in cases) {
+            if (all.Contains(@case, SymbolEqualityComparer.Default)) {
+                continue;
+            }
+
+            all.Add(@case);
+            if (@case is INamedTypeSymbol { IsUnion: false } closed && DirectCases(closed, cancellationToken) is { } nested) {
+                Add(nested, leaves, all, cancellationToken);
+            }
+            else
+                leaves.Add(@case);
+        }
+    }
+
+    /// <summary>What the pattern does with a case that did not exist when it was written.</summary>
+    public Takes TakesNewCase(IPatternOperation pattern) => Ask(pattern, null, Subject.NewCase);
+
+    public Takes TakesCase(IPatternOperation pattern, ITypeSymbol @case) => Ask(pattern, @case, Subject.Case);
+
+    public Takes TakesNull(IPatternOperation pattern) => Ask(pattern, null, Subject.Null);
+
+    /// <summary>True for `default` and for a label without a guard whose pattern takes a case added later.</summary>
+    public bool IsCatchAll(ICaseClauseOperation clause) =>
+        clause is IDefaultCaseClauseOperation ||
+        clause is IPatternCaseClauseOperation { Guard: null } label && TakesNewCase(label.Pattern) is Takes.Always;
+
+    /// <summary>A case as the code at an operation would write it.</summary>
+    public static string Spell(ITypeSymbol type, IOperation at) =>
+        type.ToMinimalDisplayString(at.SemanticModel!, NullableFlowState.NotNull, at.Syntax.SpanStart);
+
+    private enum Subject {
+        NewCase,
+        Case,
+        Null,
+
+        /// <summary>The value of a property or position, about which only its static type is known.</summary>
+        Member
+    }
+
+    private Takes Ask(IPatternOperation pattern, ITypeSymbol? type, Subject subject) => pattern switch {
+        IDiscardPatternOperation or IDeclarationPatternOperation { MatchesNull: true } => Takes.Always,
+        ITypePatternOperation test => Test(test.MatchedType, type, subject),
+        IDeclarationPatternOperation { MatchedType: { } tested } => Test(tested, type, subject),
+        IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: null } } => subject switch {
+            Subject.Null => Takes.Always,
+            Subject.Member => Takes.Sometimes,
+            _ => Takes.Never
+        },
+        IConstantPatternOperation constant => Constant(constant.Value.Type, type, subject),
+        IRelationalPatternOperation relational => Constant(relational.Value.Type, type, subject),
+        INegatedPatternOperation negated => (Takes)(Takes.Always - Ask(negated.Pattern, type, subject)),
+        IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } or
+            => Max(Ask(or.LeftPattern, type, subject), Ask(or.RightPattern, type, subject)),
+        IBinaryPatternOperation and => Min(Ask(and.LeftPattern, type, subject), Ask(and.RightPattern, type, subject)),
+        IRecursivePatternOperation recursive
+            => Min(Test(recursive.MatchedType, type, subject), Members(recursive, type, subject)),
+        _ => subject is Subject.Null ? Takes.Never : Takes.Sometimes
+    };
+
+    private Takes Members(IRecursivePatternOperation pattern, ITypeSymbol? type, Subject subject) {
+        var takes = Takes.Always;
+        foreach (var position in pattern.DeconstructionSubpatterns) {
+            takes = Min(takes, Ask(position, position.InputType, Subject.Member));
+        }
+        foreach (var property in pattern.PropertySubpatterns)
+            takes = Min(takes, property.Member is IPropertyReferenceOperation { Property: { Name: "Value", ContainingType.IsUnion: true } }
+                ? Ask(property.Pattern, type, subject) // A union's Value is the case itself.
+                : Ask(property.Pattern, property.Pattern.InputType, Subject.Member));
+        return takes;
+    }
+
+    private Takes Test(ITypeSymbol tested, ITypeSymbol? type, Subject subject) {
+        switch (subject) {
+            case Subject.Null:
+                return Takes.Never;
+            case Subject.Member:
+                return type is { IsValueType: true } && SymbolEqualityComparer.Default.Equals(type, tested)
+                    ? Takes.Always
+                    : Takes.Sometimes;
+            case Subject.Case when type is not null:
+                // The union itself holds each of its cases; past that, a conversion that can fail is a maybe.
+                if (SymbolEqualityComparer.Default.Equals(tested, _type) || Converts(type, tested)) {
+                    return Takes.Always;
+                }
+                return _compilation.ClassifyConversion(type, tested) is { IsExplicit: true, IsUserDefined: false, IsNumeric: false }
+                    ? Takes.Sometimes
+                    : Takes.Never;
+            default:
+                // Naming a case is no catch-all, even when each other case derives from it.
+                if (_named.Contains(tested, SymbolEqualityComparer.Default)) {
+                    return Takes.Never;
+                }
+                return tested.SpecialType is SpecialType.System_Object
+                       || SymbolEqualityComparer.Default.Equals(tested, _type)
+                       || !_type.IsUnion && Converts(_type, tested)
+                       || Leaves.Length > 1 && Leaves.All(leaf => Converts(leaf, tested))
+                    ? Takes.Always
+                    : Takes.Never;
+        }
+    }
+
+    private Takes Constant(ITypeSymbol? constant, ITypeSymbol? type, Subject subject) => subject switch {
+        Subject.Member => Takes.Sometimes,
+        Subject.Case when constant is not null && type is not null && Converts(constant, type) => Takes.Sometimes,
+        _ => Takes.Never
+    };
+
+    private bool Converts(ITypeSymbol source, ITypeSymbol target) => _compilation.ClassifyConversion(source, target) is
+        { IsIdentity: true } or { IsImplicit: true, IsReference: true } or { IsImplicit: true, IsBoxing: true };
+
+    private static Takes Min(Takes left, Takes right) => left < right ? left : right;
+
+    private static Takes Max(Takes left, Takes right) => left > right ? left : right;
+}

@@ -22,6 +22,9 @@
 | [WD5002](rules/WD5002.md) | warning | Quote an interpolated SQL name, or choose it in code | new |
 | [WD6001](rules/WD6001.md) | warning | Compare immutable collections by elements, not reference | new |
 | [WD6002](rules/WD6002.md) | warning | Override Equals on a record with an immutable collection | new |
+| [WD7001](rules/WD7001.md) | warning | Name the cases of a union instead of catching them all | new |
+| [WD7002](rules/WD7002.md) | warning | Give each case of a union a label in a switch statement | new |
+| [WD7003](rules/WD7003.md) | warning | Create a union from one of its cases | new |
 
 ## ANcpLua.Analyzers rules that did not come along
 
@@ -42,7 +45,7 @@ Read from ANcpLua/ANcpLua.Analyzers@b457a07; a rule comes back from there if evi
 | AL1400, AL1401, AL1402, AL1403, AL1404, AL1405 | Attributes of the ANcpLua AOT test convention, not code agents write in general. |
 | AL1406 | `dynamic` is rare in current agent-written C#; no finding in the five repositories measured for ANcpLua.Analyzers 3.2. |
 | AL1407, AL1408, AL1409 | The .NET SDK's trim and AOT analyzers own these where a project sets `IsAotCompatible`. |
-| AL1500 | Exhaustive matching over closed hierarchies: C# 15 checks switch expressions over closed types and unions itself, and ancplua-fprog's FP0501 and FP0502 cover switch statements in a functional core. A candidate for a later Ward rule once a measurement shows what both miss. |
+| AL1500 | Exhaustive matching over closed hierarchies: C# 15 checks switch expressions over closed types and unions itself, and WD7001 and WD7002 cover what it leaves open. |
 | AL1501, AL1502, AL1503, AL1504, AL1505 | Roslyn-author and DuckDB rules: specific to generator code (AL1504 and AL1505 were already removed before b457a07). |
 | AL1600, AL1601, AL1602, AL1603, AL1604, AL1605, AL1606 | MSBuild and docs conventions of the ANcpLua repositories (Version.props, analyzer release files), not code agents write in general. |
 | AL1700 | IDE0320 (make anonymous function static) in the .NET SDK's code-style analyzers covers it (present in SDK 11.0.101, checked 2026-12-11). |

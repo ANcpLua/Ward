@@ -55,3 +55,12 @@ dotnet_diagnostic.WD6001.severity = warning
 
 # WD6002 Override Equals on a record with an immutable collection. Fix: Declare `Equals` and `GetHashCode` on the record comparing the collection by elements (`SequenceEqual` or `AsSpan().SequenceEqual` for ordered collections, `SetEquals` for sets, `Count` and key-value lookup for dictionaries). Use `public bool Equals(T? other)` on a `sealed record`, `public virtual bool Equals(T? other)` checking `EqualityContract == other.EqualityContract` on a non-sealed `record class`, and `public bool Equals(T other)` on a `record struct`; on a derived record call `base.Equals(other)` and include `base.GetHashCode()`.
 dotnet_diagnostic.WD6002.severity = warning
+
+# WD7001 Name the cases of a union instead of catching them all. Fix: Replace the pattern with the cases the message lists; they can be pasted as they are. A `default:` label becomes `case Dog or Fish:`.
+dotnet_diagnostic.WD7001.severity = warning
+
+# WD7002 Give each case of a union a label in a switch statement. Fix: Add a `case` label for each case the message lists, with what the code should do for it.
+dotnet_diagnostic.WD7002.severity = warning
+
+# WD7003 Create a union from one of its cases. Fix: For "nothing", make the type nullable (`Pet?`) and use `null`; the compiler then asks each switch for a `null` arm.
+dotnet_diagnostic.WD7003.severity = warning

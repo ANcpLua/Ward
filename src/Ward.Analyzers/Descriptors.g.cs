@@ -204,6 +204,39 @@ internal static class Descriptors {
         description: "A `record` or `record struct` that declares an instance property, primary constructor parameter or field of a `System.Collections.Immutable` collection type (`ImmutableArray<T>`, `ImmutableList<T>`, `ImmutableHashSet<T>`, `ImmutableSortedSet<T>`, `ImmutableDictionary<TKey, TValue>`, `ImmutableSortedDictionary<TKey, TValue>`, `ImmutableQueue<T>`, `ImmutableStack<T>`, and their `IImmutable*` interfaces) without declaring its own `Equals` method. Fix: Declare `Equals` and `GetHashCode` on the record comparing the collection by elements (`SequenceEqual` or `AsSpan().SequenceEqual` for ordered collections, `SetEquals` for sets, `Count` and key-value lookup for dictionaries). Use `public bool Equals(T? other)` on a `sealed record`, `public virtual bool Equals(T? other)` checking `EqualityContract == other.EqualityContract` on a non-sealed `record class`, and `public bool Equals(T other)` on a `record struct`; on a derived record call `base.Equals(other)` and include `base.GetHashCode()`.",
         helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD6002.md");
 
+    /// <summary>WD7001: Name the cases of a union instead of catching them all.</summary>
+    internal static readonly DiagnosticDescriptor WD7001 = new(
+        id: "WD7001",
+        title: "Name the cases of a union instead of catching them all",
+        messageFormat: "A case added to '{0}' later would land here unnoticed; {1} (ward explain WD7001)",
+        category: "Unions",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "An arm or label of a `switch` over a C# 15 `union` or `closed` class that would also take a case that does not exist yet: `_`, `default:`, `var x`, `{ }`, `object`, `not Cat`, a base type every case has, or any combination that comes to the same. Fix: Replace the pattern with the cases the message lists; they can be pasted as they are. A `default:` label becomes `case Dog or Fish:`.",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD7001.md");
+
+    /// <summary>WD7002: Give each case of a union a label in a switch statement.</summary>
+    internal static readonly DiagnosticDescriptor WD7002 = new(
+        id: "WD7002",
+        title: "Give each case of a union a label in a switch statement",
+        messageFormat: "This switch does nothing for {1} of '{0}', and the compiler checks only switch expressions; add a label for each (ward explain WD7002)",
+        category: "Unions",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "A `switch` statement over a C# 15 `union` or `closed` class with a case that no label ever takes, and without a label that takes all the rest. Fix: Add a `case` label for each case the message lists, with what the code should do for it.",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD7002.md");
+
+    /// <summary>WD7003: Create a union from one of its cases.</summary>
+    internal static readonly DiagnosticDescriptor WD7003 = new(
+        id: "WD7003",
+        title: "Create a union from one of its cases",
+        messageFormat: "This '{0}' holds no case, and a switch that names every case throws on it; create it from a case, or use '{0}?' and null for nothing (ward explain WD7003)",
+        category: "Unions",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "`default`, `default(Pet)`, `new Pet()` and `new()` where the type is a C# 15 `union`, also as the default value of a parameter. Fix: For \"nothing\", make the type nullable (`Pet?`) and use `null`; the compiler then asks each switch for a `null` arm.",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD7003.md");
+
     /// <summary>WD0000: not a rule; `ward check` reads it to tell a clean build from one where Ward did not run.</summary>
     internal static readonly DiagnosticDescriptor WD0000 = new(
         id: "WD0000",
