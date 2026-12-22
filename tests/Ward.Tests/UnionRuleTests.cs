@@ -29,7 +29,6 @@ public sealed class UnionRuleTests(TestContext testContext) {
             public Own(Dog dog) => _isDog = true;
             public object? Value => _isDog ? new Dog("d") : new Cat("c");
         }
-        public static class Check { [System.Diagnostics.CodeAnalysis.DoesNotReturn] public static void Fail() => throw new InvalidOperationException(); }
 
         """;
 
@@ -41,19 +40,14 @@ public sealed class UnionRuleTests(TestContext testContext) {
     [DataRow("static void M(Shape s) { switch (s) { case Circle: break; case Square: break; } }", "WD7002 switch", DisplayName = "nested case forgotten")]
     [DataRow("static void M(Shape s) { switch (s) { case Circle: break; case Polygon: break; } }", "", DisplayName = "nested cases named by their closed class")]
     [DataRow("static void M(Pet p) { switch (p) { } }", "WD7002 switch", DisplayName = "empty switch")]
-    [DataRow("static int M(Pet p) => p switch { Cat => 1, _ => throw new InvalidOperationException() };", "", DisplayName = "an arm that throws is loud")]
-    [DataRow("static int M(Pet p) { switch (p) { case Cat: return 1; default: throw new InvalidOperationException(); } }", "", DisplayName = "a label that throws is loud")]
-    [DataRow("static int M(Pet p) { switch (p) { case Cat: return 1; default: { throw new InvalidOperationException(); } } }", "", DisplayName = "a block that throws is loud")]
-    [DataRow("static int M(Pet p) { switch (p) { case Cat: return 1; default: Console.WriteLine(); throw new InvalidOperationException(); } }", "", DisplayName = "a label that logs and throws is loud")]
-    [DataRow("static int M(Pet p) { switch (p) { case Cat: return 1; default: { var text = p.ToString(); throw new InvalidOperationException(text); } } }", "", DisplayName = "a block that throws in the end is loud")]
-    [DataRow("static void M(Pet p) { switch (p) { case Cat: break; default: Check.Fail(); break; } }", "", DisplayName = "a call that never returns is loud")]
-    [DataRow("static int M(Pet p, bool b) { switch (p) { case Cat: return 1; default: if (b) return 2; throw new InvalidOperationException(); } }", "WD7001 default", DisplayName = "a way out before the throw is quiet")]
     [DataRow("static int M(Shape? s) => s switch { Circle => 1, { } x => x.GetHashCode(), _ => 2 };", "WD7001 { } x", DisplayName = "a new case ends at the first catch-all")]
     [DataRow("static int M(Forest f) => f switch { Animal => 1, null => 0 };", "", DisplayName = "naming a case is no catch-all")]
     [DataRow("static int M(Mark m) => m switch { Dot => 1, IDrawn => 2 };", "WD7001 IDrawn", DisplayName = "what every case is, is a catch-all")]
     [DataRow("static void M(Pet p, bool b) { switch (p) { case { } when b: break; case Cat: break; } }", "WD7002 switch", DisplayName = "a label for whatever comes names nothing")]
     [DataRow("static void M(Exit e) { switch (e) { case int: break; } }", "WD7002 switch", DisplayName = "an enum is no int")]
     [DataRow("static void M(Exit e) { switch (e) { case 1: break; case Color.Red: break; } }", "", DisplayName = "a value names its case")]
+    [DataRow("static int M(Pet p) => p switch { Cat => 1, _ => throw new InvalidOperationException() };", "WD7001 _", DisplayName = "a throw hides the new case until run time")]
+    [DataRow("static int M(Pet p) => p switch { Cat => 1, Dog => 2, null => throw new InvalidOperationException() };", "", DisplayName = "a throw for the empty union hides nothing")]
     [DataRow("static bool M(Pet p) => p is Cat;", "", DisplayName = "asking for one case is fine")]
     [DataRow("static string? M(Pet p) => p is Cat { Name: var n } ? n : null;", "", DisplayName = "taking one case is fine")]
     [DataRow("static int M(Color c) => c switch { Color.Red => 1, _ => 2 };", "", DisplayName = "an enum is no union")]
@@ -85,7 +79,14 @@ public sealed class UnionRuleTests(TestContext testContext) {
     [DataRow("static int M(Shape s) => s switch { Circle => 1, Polygon => 2, _ => 3 };", "each case is named already, so delete it")]
     public async Task CatchAll_SaysWhatToWrite(string member, string advice) {
         var finding = Assert.ContainsSingle((await Compiler.FindingsAsync(Types + "static class C { " + member + " }", testContext.CancellationToken)).Only("WD7001"));
-        Assert.EndsWith("unnoticed; " + advice, finding.GetMessage(CultureInfo.InvariantCulture).Split(" (ward")[0]);
+        Assert.EndsWith("says nothing; " + advice, finding.GetMessage(CultureInfo.InvariantCulture).Split(" (ward")[0]);
+    }
+
+    [TestMethod]
+    public async Task ATestProject_IsLeftAlone() {
+        var framework = Compiler.Library("MSTest.TestFramework", "public sealed class TestMethodAttribute : System.Attribute;");
+        var findings = await Compiler.FindingsAsync(Types + "static class C { static Pet M() => default; static int N(Pet p) => p switch { Cat => 1, _ => 2 }; static void O(Pet p) { switch (p) { } } [TestMethod] static void T() { } }", testContext.CancellationToken, framework);
+        Assert.IsEmpty(findings);
     }
 
     /// <summary>Why WD7003 exists: the compiler accepts this without a word.</summary>
@@ -106,8 +107,8 @@ public sealed class UnionRuleTests(TestContext testContext) {
             }
             """, testContext.CancellationToken, Compiler.Library("Types", Types));
         Assert.AreEqual("""
-            A case added to 'Pet' later would land here unnoticed; write what it stands for: Dog or null
-            A case added to 'Shape' later would land here unnoticed; write what it stands for: Square or Triangle
+            A case added to 'Pet' later lands here and the compiler says nothing; write what it stands for: Dog or null
+            A case added to 'Shape' later lands here and the compiler says nothing; write what it stands for: Square or Triangle
             This 'Pet' holds no case, and a switch that names every case throws on it; create it from a case, or use 'Pet?' and null for nothing
             """, string.Join('\n', findings.Select(static finding => finding.GetMessage(CultureInfo.InvariantCulture).Split(" (ward")[0])));
     }

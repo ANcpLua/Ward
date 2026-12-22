@@ -3,7 +3,8 @@
 Roslyn rules for C# that coding agents write, and `ward`, a command that tells the agent what each
 rule wants. The rules catch what agents get wrong and a build does not: a catch-all that drops the
 failure, a result value nobody reads, `.Result` inside async code, the system clock as a hidden
-input, a `NotImplementedException` stub, a suppression without a reason. Each rule has one fix an
+input, a `_` arm that hides the next union case from the compiler, a `NotImplementedException` stub, a suppression
+without a reason. Each rule has one fix an
 agent can apply without guessing intent.
 
 | Package | What it is |

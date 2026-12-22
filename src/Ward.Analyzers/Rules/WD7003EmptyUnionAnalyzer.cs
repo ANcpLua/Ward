@@ -6,7 +6,13 @@ public sealed class WD7003EmptyUnionAnalyzer : WardAnalyzer {
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Descriptors.WD7003];
 
     protected override void Register(AnalysisContext context) =>
-        context.RegisterOperationAction(Analyze, OperationKind.DefaultValue, OperationKind.ObjectCreation);
+        context.RegisterCompilationStartAction(static start => {
+            // A test makes the empty union to pin what it does: all 16 findings in nami, ErrorOrX and RefTrace on
+            // 2026-12-22 were of that kind.
+            if (!SyntaxFacts.IsTestAssembly(start.Compilation)) {
+                start.RegisterOperationAction(Analyze, OperationKind.DefaultValue, OperationKind.ObjectCreation);
+            }
+        });
 
     private static void Analyze(OperationAnalysisContext context) {
         var value = context.Operation;

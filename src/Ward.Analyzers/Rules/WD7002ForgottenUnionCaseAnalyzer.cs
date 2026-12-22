@@ -6,7 +6,11 @@ public sealed class WD7002ForgottenUnionCaseAnalyzer : WardAnalyzer {
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Descriptors.WD7002];
 
     protected override void Register(AnalysisContext context) =>
-        context.RegisterOperationAction(Analyze, OperationKind.Switch);
+        context.RegisterCompilationStartAction(static start => {
+            if (!SyntaxFacts.IsTestAssembly(start.Compilation)) {
+                start.RegisterOperationAction(Analyze, OperationKind.Switch);
+            }
+        });
 
     private static void Analyze(OperationAnalysisContext context) {
         var statement = (ISwitchOperation)context.Operation;

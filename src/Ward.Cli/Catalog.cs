@@ -471,9 +471,9 @@ internal static class Catalog {
             Category: "Unions",
             Level: Level.Warning,
             Title: "Name the cases of a union instead of catching them all",
-            Message: "A case added to '{0}' later would land here unnoticed; {1}",
+            Message: "A case added to '{0}' later lands here and the compiler says nothing; {1}",
             Catches: "An arm or label of a `switch` over a C# 15 `union` or `closed` class that would also take a case that does not exist yet: `_`, `default:`, `var x`, `{ }`, `object`, `not Cat`, a base type every case has, or any combination that comes to the same.",
-            Why: "The compiler lists every `switch` expression that misses a new case (CS8509), and that list is how an agent finds the places to change. An agent writes `_ => ...` to make CS8509 go away, and from then on the next case is handled by code written for the others.",
+            Why: "The compiler lists every `switch` expression that misses a new case (CS8509), and that list is how an agent finds the places to change. An agent writes `_ => ...` to make CS8509 go away, and from then on the next case is handled by code written for the others. `_ => throw` hides it as well: what could be a build error becomes an exception at run time.",
             Bad: """
                  public union Pet(Cat, Dog, Fish);
                  static string Sound(Pet pet) => pet switch { Cat => "meow", _ => "" };
@@ -486,7 +486,7 @@ internal static class Catalog {
                 "Where the message says that other arms take a case in part, write the part that is left, such as `Order { Paid: false }`. If the part is a union itself, name its cases too: `Order { Payment: Cash or Transfer }`.",
                 "If a listed case cannot arrive there, give it an arm of its own that throws `UnreachableException`.",
             ],
-            Silent: "An arm or label where everything ends in an exception, because a new case is loud there. An arm with a `when` guard, because the compiler still asks for one that takes the rest. `pet is Cat`, which asks for one case and means one. Not looked at, although a new case can go unnoticed there: a tuple of two unions (`(a, b) switch { ..., _ => ... }`), a union inside a case (`Order { Payment: _ }`), and arms that only together take everything (`{ Paid: true }` and `{ Paid: false }`)."),
+            Silent: "Test projects, which expect one case and need not know the next. An arm with a `when` guard, because the compiler still asks for one that takes the rest. `pet is Cat`, which asks for one case and means one. Not looked at, although a new case can go unnoticed there: a tuple of two unions (`(a, b) switch { ..., _ => ... }`), a union inside a case (`Order { Payment: _ }`), and arms that only together take everything (`{ Paid: true }` and `{ Paid: false }`)."),
         new(
             Id: "WD7002",
             OldId: "",
@@ -508,7 +508,7 @@ internal static class Catalog {
                 "Add a `case` label for each case the message lists, with what the code should do for it.",
                 "Where nothing is to do, write that down: `case Dog: break;`.",
             ],
-            Silent: "A case that some label names, also in part or behind a `when` guard: it was thought of. A label for whatever comes, such as `case { } when stopping:`, names no case. A statement with `default:` or another label that takes everything; WD7001 looks at that one. A `switch` expression, which the compiler checks."),
+            Silent: "Test projects. A case that some label names, also in part or behind a `when` guard: it was thought of. A label for whatever comes, such as `case { } when stopping:`, names no case. A statement with `default:` or another label that takes everything; WD7001 looks at that one. A `switch` expression, which the compiler checks."),
         new(
             Id: "WD7003",
             OldId: "",
@@ -531,7 +531,7 @@ internal static class Catalog {
                 "If nothing is an outcome of its own, add a case for it to the union.",
                 "Otherwise create the value from the case that is meant.",
             ],
-            Silent: "`default` for an `out` parameter, which a `Try` method sets when it returns false. `default` of `Pet?` or of a `closed` class, which is `null`. A union with a nullable case (`union Reading(double, string?)`), where `null` is a case. A struct with a `[Union]` attribute of its own, which can give its zero value a meaning."),
+            Silent: "Test projects, which make the empty union to pin what it does. `default` for an `out` parameter, which a `Try` method sets when it returns false. `default` of `Pet?` or of a `closed` class, which is `null`. A union with a nullable case (`union Reading(double, string?)`), where `null` is a case. A struct with a `[Union]` attribute of its own, which can give its zero value a meaning."),
         // `ward new` inserts a rule above this line.
     ];
 

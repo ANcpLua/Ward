@@ -208,7 +208,7 @@ internal static class Descriptors {
     internal static readonly DiagnosticDescriptor WD7001 = new(
         id: "WD7001",
         title: "Name the cases of a union instead of catching them all",
-        messageFormat: "A case added to '{0}' later would land here unnoticed; {1} (ward explain WD7001)",
+        messageFormat: "A case added to '{0}' later lands here and the compiler says nothing; {1} (ward explain WD7001)",
         category: "Unions",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,

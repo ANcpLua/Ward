@@ -5,10 +5,14 @@ namespace Ward.Rules;
 public sealed class WD7001CatchAllOverUnionAnalyzer : WardAnalyzer {
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Descriptors.WD7001];
 
-    protected override void Register(AnalysisContext context) {
-        context.RegisterOperationAction(AnalyzeExpression, OperationKind.SwitchExpression);
-        context.RegisterOperationAction(AnalyzeStatement, OperationKind.Switch);
-    }
+    protected override void Register(AnalysisContext context) =>
+        context.RegisterCompilationStartAction(static start => {
+            // A test expects one case; a new one is nothing it has to deal with.
+            if (!SyntaxFacts.IsTestAssembly(start.Compilation)) {
+                start.RegisterOperationAction(AnalyzeExpression, OperationKind.SwitchExpression);
+                start.RegisterOperationAction(AnalyzeStatement, OperationKind.Switch);
+            }
+        });
 
     private static void AnalyzeExpression(OperationAnalysisContext context) {
         var expression = (ISwitchExpressionOperation)context.Operation;
@@ -20,12 +24,9 @@ public sealed class WD7001CatchAllOverUnionAnalyzer : WardAnalyzer {
         // A guarded arm leaves the compiler asking for one that takes the rest.
         foreach (var arm in expression.Arms.Where(static arm => arm.Guard is null)) {
             if (union.TakesNewCase(arm.Pattern) is Takes.Always) {
-                if (!Throws(arm.Value)) {
-                    var nullCounts = union.CanBeEmpty || MayBeNull(expression.Value);
-                    context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7001, arm.Pattern.Syntax.GetLocation(),
-                        union.Name, Advice(union, expression.Value, arm.Pattern, before, nullCounts)));
-                }
-
+                var nullCounts = union.CanBeEmpty || MayBeNull(expression.Value);
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7001, arm.Pattern.Syntax.GetLocation(),
+                    union.Name, Advice(union, expression.Value, arm.Pattern, before, nullCounts)));
                 return; // A new case never gets past this arm.
             }
 
@@ -39,11 +40,7 @@ public sealed class WD7001CatchAllOverUnionAnalyzer : WardAnalyzer {
             return;
         }
 
-        foreach (var section in statement.Cases) {
-            if (section.Clauses.FirstOrDefault(union.IsCatchAll) is not { } clause || AlwaysThrows(section)) {
-                continue;
-            }
-
+        foreach (var clause in statement.Cases.SelectMany(static section => section.Clauses).Where(union.IsCatchAll)) {
             List<IPatternOperation> others = [
                 .. statement.Cases.SelectMany(static other => other.Clauses).OfType<IPatternCaseClauseOperation>()
                     .Where(other => other.Guard is null && other != clause).Select(static other => other.Pattern),
@@ -94,37 +91,4 @@ public sealed class WD7001CatchAllOverUnionAnalyzer : WardAnalyzer {
     private static bool MayBeNull(IOperation value) =>
         value.Type is { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } ||
         value.SemanticModel!.GetTypeInfo(value.Syntax).Nullability.FlowState is NullableFlowState.MaybeNull;
-
-    // Where everything ends in an exception, no new case passes unnoticed.
-    private static bool Throws(IOperation body) => body switch {
-        IThrowOperation => true,
-        IInvocationOperation call => NeverReturns(call.TargetMethod),
-        IConversionOperation conversion => Throws(conversion.Operand),
-        _ => false,
-    };
-
-    private static bool AlwaysThrows(ISwitchCaseOperation section) {
-        var statements = ((SwitchSectionSyntax)section.Syntax).Statements;
-        while (statements.Count == 1 && statements[0] is BlockSyntax block) {
-            statements = block.Statements;
-        }
-
-        if (statements.Count == 0) {
-            return false;
-        }
-
-        var model = section.SemanticModel;
-        var end = statements.IndexOf(statement => statement is ThrowStatementSyntax ||
-            statement is ExpressionStatementSyntax { Expression: InvocationExpressionSyntax call } &&
-            model.GetSymbolInfo(call).Symbol is IMethodSymbol method && NeverReturns(method));
-        if (end == 0) {
-            return true;
-        }
-
-        var flow = model.AnalyzeControlFlow(statements[0], end > 0 ? statements[end - 1] : statements.Last());
-        return flow is { Succeeded: true, ExitPoints.IsEmpty: true } && (end > 0 || !flow.EndPointIsReachable);
-    }
-
-    private static bool NeverReturns(IMethodSymbol method) =>
-        method.GetAttributes().Any(static attribute => attribute.AttributeClass?.Name == "DoesNotReturnAttribute");
 }
