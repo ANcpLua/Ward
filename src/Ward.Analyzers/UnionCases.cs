@@ -13,11 +13,12 @@ internal sealed class UnionCases {
     private readonly ImmutableArray<ITypeSymbol> _named;
 
     private UnionCases(Compilation compilation, INamedTypeSymbol type, ImmutableArray<ITypeSymbol> leaves,
-        ImmutableArray<ITypeSymbol> named) {
+        ImmutableArray<ITypeSymbol> named, bool isReadFromValue) {
         _compilation = compilation;
         _type = type;
         _named = named;
         Leaves = leaves;
+        IsReadFromValue = isReadFromValue;
     }
 
     /// <summary>What a value can be: each case, with a closed class replaced by its own cases.</summary>
@@ -25,8 +26,16 @@ internal sealed class UnionCases {
 
     public string Name => _type.Name;
 
-    /// <summary>The cases the compiler itself knows for a switched value of this type, or null.</summary>
-    public static UnionCases? Of(ITypeSymbol? type, Compilation compilation, CancellationToken cancellationToken) {
+    /// <summary>True for a `union`, which is a struct and holds no case, only null, when nobody gave it one.</summary>
+    public bool CanBeEmpty => _type.IsUnion;
+
+    /// <summary>True when the switch asks `pet.Value`, an object to the compiler, and not `pet`.</summary>
+    public bool IsReadFromValue { get; }
+
+    /// <summary>The cases a switched value can be, or null when it is no union.</summary>
+    public static UnionCases? Of(IOperation value, Compilation compilation, CancellationToken cancellationToken) {
+        var holder = value is IPropertyReferenceOperation { Property: { Name: "Value", ContainingType.IsUnion: true } } read ? read.Instance : null;
+        var type = (holder ?? value).Type;
         if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable) {
             type = nullable.TypeArguments[0];
         }
@@ -38,7 +47,7 @@ internal sealed class UnionCases {
         var leaves = ImmutableArray.CreateBuilder<ITypeSymbol>();
         var all = ImmutableArray.CreateBuilder<ITypeSymbol>();
         Add(direct, leaves, all, cancellationToken);
-        return new UnionCases(compilation, named, leaves.ToImmutable(), all.ToImmutable());
+        return new UnionCases(compilation, named, leaves.ToImmutable(), all.ToImmutable(), holder is not null);
     }
 
     private static ImmutableArray<ITypeSymbol>? DirectCases(INamedTypeSymbol type, CancellationToken cancellationToken) {
@@ -77,6 +86,13 @@ internal sealed class UnionCases {
 
     public Takes TakesNull(IPatternOperation pattern) => Ask(pattern, null, Subject.Null);
 
+    /// <summary>
+    ///     True for a label that is about this case: one that would also take a case nobody has thought of yet, such as
+    ///     `case { } when stopping`, says nothing about it.
+    /// </summary>
+    public bool Names(IPatternCaseClauseOperation label, ITypeSymbol @case) =>
+        TakesNewCase(label.Pattern) is Takes.Never && TakesCase(label.Pattern, @case) is not Takes.Never;
+
     /// <summary>True for `default` and for a label without a guard whose pattern takes a case added later.</summary>
     public bool IsCatchAll(ICaseClauseOperation clause) =>
         clause is IDefaultCaseClauseOperation ||
@@ -110,6 +126,9 @@ internal sealed class UnionCases {
         IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } or
             => Max(Ask(or.LeftPattern, type, subject), Ask(or.RightPattern, type, subject)),
         IBinaryPatternOperation and => Min(Ask(and.LeftPattern, type, subject), Ask(and.RightPattern, type, subject)),
+        // Without a type it asks the union, a struct that is there also when it holds nothing.
+        IRecursivePatternOperation { Syntax: RecursivePatternSyntax { Type: null } } recursive when subject is Subject.Null && CanBeEmpty && !IsReadFromValue
+            => Members(recursive, type, subject),
         IRecursivePatternOperation recursive
             => Min(Test(recursive.MatchedType, type, subject), Members(recursive, type, subject)),
         _ => subject is Subject.Null ? Takes.Never : Takes.Sometimes
@@ -137,10 +156,10 @@ internal sealed class UnionCases {
                     : Takes.Sometimes;
             case Subject.Case when type is not null:
                 // The union itself holds each of its cases; past that, a conversion that can fail is a maybe.
-                if (SymbolEqualityComparer.Default.Equals(tested, _type) || Converts(type, tested)) {
+                if (IsUnionItself(tested) || Converts(type, tested)) {
                     return Takes.Always;
                 }
-                return _compilation.ClassifyConversion(type, tested) is { IsExplicit: true, IsUserDefined: false, IsNumeric: false }
+                return _compilation.ClassifyConversion(type, tested) is { IsExplicit: true, IsReference: true } or { IsUnboxing: true }
                     ? Takes.Sometimes
                     : Takes.Never;
             default:
@@ -149,13 +168,15 @@ internal sealed class UnionCases {
                     return Takes.Never;
                 }
                 return tested.SpecialType is SpecialType.System_Object
-                       || SymbolEqualityComparer.Default.Equals(tested, _type)
-                       || !_type.IsUnion && Converts(_type, tested)
+                       || IsUnionItself(tested)
                        || Leaves.Length > 1 && Leaves.All(leaf => Converts(leaf, tested))
                     ? Takes.Always
                     : Takes.Never;
         }
     }
+
+    // `pet` is a Pet whatever it holds; what `pet.Value` gives is the case and no Pet.
+    private bool IsUnionItself(ITypeSymbol tested) => !IsReadFromValue && SymbolEqualityComparer.Default.Equals(tested, _type);
 
     private Takes Constant(ITypeSymbol? constant, ITypeSymbol? type, Subject subject) => subject switch {
         Subject.Member => Takes.Sometimes,

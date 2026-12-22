@@ -11,7 +11,7 @@ public sealed class WD7002ForgottenUnionCaseAnalyzer : WardAnalyzer {
     private static void Analyze(OperationAnalysisContext context) {
         var statement = (ISwitchOperation)context.Operation;
         if (statement.Syntax is not SwitchStatementSyntax syntax ||
-            UnionCases.Of(statement.Value.Type, context.Compilation, context.CancellationToken) is not { } union) {
+            UnionCases.Of(statement.Value, context.Compilation, context.CancellationToken) is not { } union) {
             return;
         }
 
@@ -20,9 +20,9 @@ public sealed class WD7002ForgottenUnionCaseAnalyzer : WardAnalyzer {
             return;
         }
 
-        // A label that takes only some values of a case, or asks a guard first, shows that nobody forgot it.
+        // A label that takes only some values of a case, or asks a guard first, shows that the case was thought of.
         var forgotten = union.Leaves
-            .Where(@case => clauses.OfType<IPatternCaseClauseOperation>().All(label => union.TakesCase(label.Pattern, @case) is Takes.Never))
+            .Where(@case => clauses.OfType<IPatternCaseClauseOperation>().All(label => !union.Names(label, @case)))
             .Select(@case => UnionCases.Spell(@case, statement)).ToList();
         if (forgotten.Count > 0) {
             context.ReportDiagnostic(Diagnostic.Create(

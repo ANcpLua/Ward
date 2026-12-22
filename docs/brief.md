@@ -55,10 +55,10 @@ Ward rules for C# you write. A build reports each as a warning; `ward explain <I
   instead: Declare `Equals` and `GetHashCode` on the record comparing the collection by elements (`SequenceEqual` or `AsSpan().SequenceEqual` for ordered collections, `SetEquals` for sets, `Count` and key-value lookup for dictionaries).
 - WD7001 Name the cases of a union instead of catching them all
   reports: An arm or label of a `switch` over a C# 15 `union` or `closed` class that would also take a case that does not exist yet: `_`, `default:`, `var x`, `{ }`, `object`, `not Cat`, a base type every case has, or any combination that comes to the same.
-  instead: Replace the pattern with the cases the message lists; they can be pasted as they are.
+  instead: Replace the pattern with the one the message gives; it can be pasted as it is.
 - WD7002 Give each case of a union a label in a switch statement
   reports: A `switch` statement over a C# 15 `union` or `closed` class with a case that no label ever takes, and without a label that takes all the rest.
   instead: Add a `case` label for each case the message lists, with what the code should do for it.
 - WD7003 Create a union from one of its cases
   reports: `default`, `default(Pet)`, `new Pet()` and `new()` where the type is a C# 15 `union`, also as the default value of a parameter.
-  instead: For "nothing", make the type nullable (`Pet?`) and use `null`; the compiler then asks each switch for a `null` arm.
+  instead: For "nothing", make the type nullable (`Pet?`) and use `null`, in a conditional `(Pet?)null`; the compiler then asks each switch for a `null` arm.

@@ -479,14 +479,14 @@ internal static class Catalog {
                  static string Sound(Pet pet) => pet switch { Cat => "meow", _ => "" };
                  """,
             Good: """
-                  static string Sound(Pet pet) => pet switch { Cat => "meow", Dog or Fish => "" };
+                  static string Sound(Pet pet) => pet switch { Cat => "meow", Dog or Fish or null => "" };
                   """,
             Fix: [
-                "Replace the pattern with the cases the message lists; they can be pasted as they are. A `default:` label becomes `case Dog or Fish:`.",
-                "If the arm used a variable (`var pet => pet.Name`), use the switched value in its place.",
+                "Replace the pattern with the one the message gives; it can be pasted as it is. A `default:` label becomes `case Dog or Fish or null:`. `null` is the union that holds no case (`default`, or `FirstOrDefault()` of an empty list).",
+                "Where the message says that other arms take a case in part, write the part that is left, such as `Order { Paid: false }`. If the part is a union itself, name its cases too: `Order { Payment: Cash or Transfer }`.",
                 "If a listed case cannot arrive there, give it an arm of its own that throws `UnreachableException`.",
             ],
-            Silent: "An arm that throws, because a new case is loud there. An arm with a `when` guard, because the compiler still asks for one that takes the rest. `pet is Cat`, which asks for one case and means one. A switch over anything else: an enum, an `object`, a tuple of two unions."),
+            Silent: "An arm or label where everything ends in an exception, because a new case is loud there. An arm with a `when` guard, because the compiler still asks for one that takes the rest. `pet is Cat`, which asks for one case and means one. Not looked at, although a new case can go unnoticed there: a tuple of two unions (`(a, b) switch { ..., _ => ... }`), a union inside a case (`Order { Payment: _ }`), and arms that only together take everything (`{ Paid: true }` and `{ Paid: false }`)."),
         new(
             Id: "WD7002",
             OldId: "",
@@ -508,7 +508,7 @@ internal static class Catalog {
                 "Add a `case` label for each case the message lists, with what the code should do for it.",
                 "Where nothing is to do, write that down: `case Dog: break;`.",
             ],
-            Silent: "A case that some label takes only in part or behind a `when` guard: it was thought of. A statement with `default:` or another label that takes everything; WD7001 looks at that one. A `switch` expression, which the compiler checks."),
+            Silent: "A case that some label names, also in part or behind a `when` guard: it was thought of. A label for whatever comes, such as `case { } when stopping:`, names no case. A statement with `default:` or another label that takes everything; WD7001 looks at that one. A `switch` expression, which the compiler checks."),
         new(
             Id: "WD7003",
             OldId: "",
@@ -527,11 +527,11 @@ internal static class Catalog {
                   static Pet? Find(string name) => name == "Tom" ? new Cat() : null;
                   """,
             Fix: [
-                "For \"nothing\", make the type nullable (`Pet?`) and use `null`; the compiler then asks each switch for a `null` arm.",
+                "For \"nothing\", make the type nullable (`Pet?`) and use `null`, in a conditional `(Pet?)null`; the compiler then asks each switch for a `null` arm.",
                 "If nothing is an outcome of its own, add a case for it to the union.",
                 "Otherwise create the value from the case that is meant.",
             ],
-            Silent: "`default` for an `out` parameter, which a `Try` method sets when it returns false. `default` of `Pet?` or of a `closed` class, which is `null`. A struct with a `[Union]` attribute of its own, which can give its zero value a meaning."),
+            Silent: "`default` for an `out` parameter, which a `Try` method sets when it returns false. `default` of `Pet?` or of a `closed` class, which is `null`. A union with a nullable case (`union Reading(double, string?)`), where `null` is a case. A struct with a `[Union]` attribute of its own, which can give its zero value a meaning."),
         // `ward new` inserts a rule above this line.
     ];
 

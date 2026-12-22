@@ -212,7 +212,7 @@ internal static class Descriptors {
         category: "Unions",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "An arm or label of a `switch` over a C# 15 `union` or `closed` class that would also take a case that does not exist yet: `_`, `default:`, `var x`, `{ }`, `object`, `not Cat`, a base type every case has, or any combination that comes to the same. Fix: Replace the pattern with the cases the message lists; they can be pasted as they are. A `default:` label becomes `case Dog or Fish:`.",
+        description: "An arm or label of a `switch` over a C# 15 `union` or `closed` class that would also take a case that does not exist yet: `_`, `default:`, `var x`, `{ }`, `object`, `not Cat`, a base type every case has, or any combination that comes to the same. Fix: Replace the pattern with the one the message gives; it can be pasted as it is. A `default:` label becomes `case Dog or Fish or null:`. `null` is the union that holds no case (`default`, or `FirstOrDefault()` of an empty list).",
         helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD7001.md");
 
     /// <summary>WD7002: Give each case of a union a label in a switch statement.</summary>
@@ -234,7 +234,7 @@ internal static class Descriptors {
         category: "Unions",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "`default`, `default(Pet)`, `new Pet()` and `new()` where the type is a C# 15 `union`, also as the default value of a parameter. Fix: For \"nothing\", make the type nullable (`Pet?`) and use `null`; the compiler then asks each switch for a `null` arm.",
+        description: "`default`, `default(Pet)`, `new Pet()` and `new()` where the type is a C# 15 `union`, also as the default value of a parameter. Fix: For \"nothing\", make the type nullable (`Pet?`) and use `null`, in a conditional `(Pet?)null`; the compiler then asks each switch for a `null` arm.",
         helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD7003.md");
 
     /// <summary>WD0000: not a rule; `ward check` reads it to tell a clean build from one where Ward did not run.</summary>
