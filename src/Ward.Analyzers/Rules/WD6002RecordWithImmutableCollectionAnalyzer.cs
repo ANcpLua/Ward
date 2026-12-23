@@ -31,7 +31,7 @@ public sealed class WD6002RecordWithImmutableCollectionAnalyzer : WardAnalyzer {
             }
 
             var reportSymbol = field.AssociatedSymbol ?? field;
-            if (reportSymbol.Locations.IsEmpty || !reportSymbol.Locations[0].IsInSource) {
+            if (reportSymbol.Name.Length == 0 || reportSymbol.Locations.IsEmpty || !reportSymbol.Locations[0].IsInSource) {
                 continue;
             }
 

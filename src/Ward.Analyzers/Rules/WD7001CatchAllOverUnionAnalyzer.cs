@@ -75,7 +75,7 @@ public sealed class WD7001CatchAllOverUnionAnalyzer : WardAnalyzer {
 
         var cases = string.Join(" or ", whole);
         if (cases.Length > 0 && catchAll?.Syntax.DescendantNodesAndSelf().OfType<SingleVariableDesignationSyntax>().Any() is true) {
-            cases = $"{(whole.Count > 1 ? $"({cases})" : cases)} and {catchAll.Syntax}"; // The arm uses the variable.
+            cases = $"{(whole.Count > 1 ? $"({cases})" : cases)} and {SyntaxFacts.OneLine(catchAll.Syntax)}"; // The arm uses the variable.
         }
 
         var rest = partly.Count > 0 ? $"what the other arms leave of {string.Join(" and ", partly)}" : "";

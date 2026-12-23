@@ -1,6 +1,22 @@
 namespace Ward;
 
 internal static class SyntaxFacts {
+    private const int MaxQuotedLength = 60;
+
+    /// <summary>
+    /// Code for a message, which is one line of build output: line breaks and indentation become one space and a
+    /// long expression is cut. The fuzz test found a message of two lines on 2026-12-23, of which a build prints
+    /// the second without its rule ID.
+    /// </summary>
+    public static string Quote(SyntaxNode node) {
+        var text = OneLine(node);
+        return text.Length <= MaxQuotedLength ? text : text.Substring(0, MaxQuotedLength - 1) + "…";
+    }
+
+    /// <summary>The code of a node without its line breaks, uncut, for advice that is written back into the code.</summary>
+    public static string OneLine(SyntaxNode node) =>
+        string.Join(" ", node.ToString().Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Select(static line => line.Trim()));
+
     /// <summary>Whether the node runs inside an async method, async lambda or async local function.</summary>
     public static bool IsInAsyncCode(SyntaxNode node) {
         for (var current = node.Parent; current is not null; current = current.Parent) {
@@ -21,24 +37,39 @@ internal static class SyntaxFacts {
         return false;
     }
 
+    public static ExpressionSyntax WithoutParentheses(ExpressionSyntax expression) {
+        while (expression is ParenthesizedExpressionSyntax inner) {
+            expression = inner.Expression;
+        }
+
+        return expression;
+    }
+
+    public static bool CanAwaitAt(SyntaxNode node) => WhatForbidsAwaitAt(node) is null;
+
     /// <summary>
-    /// Whether an `await` compiles at the node, given that it is in async code: not in the body of a
-    /// `lock` of the same function (CS1996), and not in an unsafe context unless the code builds with
-    /// LangVersion preview (CS8652 with SDK 11.0.101 on 2026-12-11: the "updated memory safety rules"
-    /// that allow it were a preview feature; look again when they ship). The 2026-12-11 debunk applied
-    /// WD2003's fix, `await using`, inside a `lock` and got CS1996.
+    /// What keeps an `await` from compiling at the node, given that it is in async code: the body of a `lock`
+    /// (CS1996), an exception filter (CS7094) or a query past what it reads first (CS1995), each of the same
+    /// function, and an unsafe context unless the code builds with LangVersion preview (CS8652 with SDK 11.0.101
+    /// on 2026-12-11: the "updated memory safety rules" that allow it were a preview feature; look again when
+    /// they ship). The 2026-12-11 debunk applied WD2003's fix, `await using`, inside a `lock` and got CS1996.
     /// </summary>
-    public static bool CanAwaitAt(SyntaxNode node) {
+    public static string? WhatForbidsAwaitAt(SyntaxNode node) {
         var unsafeBlocks = node.SyntaxTree.Options is not CSharpParseOptions { LanguageVersion: LanguageVersion.Preview };
         var sameFunction = true;
-        for (var current = node.Parent; current is not null; current = current.Parent) {
+        for (SyntaxNode child = node, current = node.Parent!; current is not null; child = current, current = current.Parent!) {
             switch (current) {
-                case LockStatementSyntax when sameFunction:
+                case LockStatementSyntax locked when sameFunction && child == locked.Statement:
+                    return "lock";
+                case CatchFilterClauseSyntax when sameFunction:
+                    return "exception filter";
+                case QueryClauseSyntax or SelectOrGroupClauseSyntax when sameFunction && !IsReadFirst(current, child):
+                    return "query";
                 case UnsafeStatementSyntax when unsafeBlocks:
-                    return false;
+                    return "unsafe code";
                 case LocalFunctionStatementSyntax local:
                     if (unsafeBlocks && local.Modifiers.Any(SyntaxKind.UnsafeKeyword)) {
-                        return false;
+                        return "unsafe code";
                     }
 
                     sameFunction = false;
@@ -48,12 +79,19 @@ internal static class SyntaxFacts {
                     sameFunction = false;
                     break;
                 case MemberDeclarationSyntax member when unsafeBlocks && member.Modifiers.Any(SyntaxKind.UnsafeKeyword):
-                    return false;
+                    return "unsafe code";
             }
         }
 
-        return true;
+        return null;
     }
+
+    // `from id in await LoadAsync()` and `join x in await LoadAsync()` are read before the query runs.
+    private static bool IsReadFirst(SyntaxNode clause, SyntaxNode child) => clause switch {
+        FromClauseSyntax { Parent: QueryExpressionSyntax } from => child == from.Expression,
+        JoinClauseSyntax join => child == join.InExpression,
+        _ => false,
+    };
 
     private static bool HasAwait(CompilationUnitSyntax unit) {
         foreach (var member in unit.Members) {
@@ -69,22 +107,20 @@ internal static class SyntaxFacts {
         return false;
     }
 
-    /// <summary>The name of the member that contains the node, for messages.</summary>
+    /// <summary>The name of the member that contains the node, for messages; `?` for one that has no name yet.</summary>
     public static string ContainingMemberName(SyntaxNode node) {
         for (var current = node.Parent; current is not null; current = current.Parent) {
-            switch (current) {
-                case MethodDeclarationSyntax method:
-                    return method.Identifier.Text;
-                case LocalFunctionStatementSyntax local:
-                    return local.Identifier.Text;
-                case ConstructorDeclarationSyntax ctor:
-                    return ctor.Identifier.Text;
-                case PropertyDeclarationSyntax property:
-                    return property.Identifier.Text;
-                case AccessorDeclarationSyntax { Parent.Parent: PropertyDeclarationSyntax owner }:
-                    return owner.Identifier.Text;
-                case GlobalStatementSyntax:
-                    return "top-level statements";
+            var name = current switch {
+                MethodDeclarationSyntax method => method.Identifier.Text,
+                LocalFunctionStatementSyntax local => local.Identifier.Text,
+                ConstructorDeclarationSyntax constructor => constructor.Identifier.Text,
+                PropertyDeclarationSyntax property => property.Identifier.Text,
+                AccessorDeclarationSyntax { Parent.Parent: PropertyDeclarationSyntax owner } => owner.Identifier.Text,
+                GlobalStatementSyntax => "top-level statements",
+                _ => null,
+            };
+            if (name is not null) {
+                return name.Length > 0 ? name : "?";
             }
         }
 

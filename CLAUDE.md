@@ -62,7 +62,10 @@ use ANcpLua.Roslyn.Utilities, so the package ships one DLL.
 4. Add the rule's plainest case to `s_truePositives` in `tests/Ward.Tests/RuleRegistrationTests.cs`
    (`EachRuleReportsItsTruePositive` fails for a catalog rule without one), and a test for each kind
    of code the rule's `Silent` text leaves alone.
-5. Build, and try the rule on real code: a scratch copy of a repository that references the package
+5. Run the fuzz test for a minute with a seed nobody used, since the suite's own run is short and fixed:
+   `WARD_FUZZ_SECONDS=60 WARD_FUZZ_SEED=$RANDOM WARD_FUZZ_OUT=<scratch folder> dotnet artifacts/bin/Ward.Tests/release/Ward.Tests.dll --filter 'FullyQualifiedName~FuzzTests'`.
+   What it finds becomes a row of `WhatWasFound_StaysFixed`.
+6. Build, and try the rule on real code: a scratch copy of a repository that references the package
    (see "Agent feedback").
 
 To drop a rule, delete its catalog entry and analyzer, run `gen`, and name in the commit message the
@@ -98,6 +101,12 @@ and an emptied or unregistered analyzer passed the gate. The suite:
   is why 0.1.1's first cut, which skipped them, was reverted the same day.
 - Registration: the DLL's analyzers support exactly the catalog's IDs plus WD0000, each through the class
   named `{Id}{Name}Analyzer`, and each rule reports its true positive, so an emptied rule fails.
+- Any code: `FuzzTests` changes the C# of the other tests at random, keeps what compiles as new material, and
+  checks what holds for every input: no rule throws or hangs, two runs agree, a message is one line and names
+  something, the fix WD2001 to WD2003 give compiles, and comments or parentheses change no finding. Its first
+  minute on 2026-12-23 found both SQL rules blind to a string in parentheses and messages of two lines. It has
+  no coverage feedback: SharpFuzz's driver needs System V shared memory, so it runs on Linux only
+  (meziantou.net, 2026-12-07); worth another look when this test stops finding anything in a new rule.
 - CLI: `ward` from the test output as a child process (`WardCli`). The `check` tests build a scratch
   project with `dotnet build`, which takes about a second each.
 

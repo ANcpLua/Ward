@@ -85,6 +85,25 @@ public sealed class SqlInterpolationTests(TestContext testContext) {
         Assert.Contains("'name'", Assert.ContainsSingle(findings.Only("WD5001")).GetMessage(CultureInfo.InvariantCulture));
     }
 
+    // The fuzz test of 2026-12-23: with parentheses around the string neither rule looked at it, and so with every
+    // other way to put SQL together in the assignment itself.
+    [TestMethod]
+    [DataRow("($\"SELECT id FROM users WHERE name = '{name}'\")", "WD5001 name", DisplayName = "in parentheses")]
+    [DataRow("$\"SELECT id FROM users \" + $\"WHERE name = '{name}'\"", "WD5001 name", DisplayName = "two strings, the hole in the second")]
+    [DataRow("\"SELECT id FROM users WHERE name = '\" + name + \"'\"", "WD5001 name", DisplayName = "a value joined with +")]
+    [DataRow("\"SELECT id FROM \" + $\"{table}\"", "WD5002 table", DisplayName = "a name after a joined string")]
+    [DataRow("descending ? \"SELECT 1\" : $\"SELECT id FROM users WHERE name = '{name}'\"", "WD5001 name", DisplayName = "one of two results")]
+    [DataRow("sort switch { \"a\" => \"SELECT 1\", _ => $\"SELECT id FROM {table}\" }", "WD5002 table", DisplayName = "one result of a switch")]
+    [DataRow("table + \" LIMIT 1\"", "", DisplayName = "SQL built elsewhere with an end added")]
+    [DataRow("\"SELECT id \" + \"FROM \" + Schema + \".users\"", "", DisplayName = "constants joined with +")]
+    [DataRow("$\"SELECT id FROM users WHERE name = '{name\n    .Trim()}'\"", "WD5001 name .Trim()", DisplayName = "a hole of two lines is quoted in one")]
+    public async Task SqlIsReadHoweverItIsPutTogether(string assigned, string expected) {
+        var findings = await Compiler.FindingsAsync(Command("SQL").Replace("$\"SQL\"", assigned), testContext.CancellationToken);
+
+        Assert.AreEqual(expected, string.Join('\n', findings.Where(static finding => finding.Id is "WD5001" or "WD5002")
+            .Select(static finding => $"{finding.Id} {finding.GetMessage(CultureInfo.InvariantCulture).Split('\'')[1]}")));
+    }
+
     private static readonly Dictionary<string, string> s_inCode = new(StringComparer.Ordinal) {
         // nami's DuckDbStore.MetricObservations.cs:94 on 2026-12-11: a local function over a constant and
         // its parameter, called with literals only.

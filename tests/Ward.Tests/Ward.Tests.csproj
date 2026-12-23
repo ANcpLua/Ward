@@ -10,6 +10,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- FuzzTests takes the C# in the string literals of these files as its seeds. -->
+    <EmbeddedResource Include="*.cs" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Using Include="System.Globalization" />
   </ItemGroup>
 

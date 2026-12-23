@@ -187,8 +187,8 @@ internal static class Catalog {
             Level: Level.Warning,
             Title: "Await instead of blocking in async code",
             Message: "'{0}' blocks a thread inside async code; write {1}",
-            Catches: "`.Result`, `.Wait()` and `.GetAwaiter().GetResult()` on a `Task` or `ValueTask`, and `Thread.Sleep(...)`, inside an async method, async lambda or async local function. Since 0.0.1 it also reports `Thread.Sleep`, which AL1305 did not.",
-            Why: "Blocking inside async code can deadlock under a synchronization context (UI, old ASP.NET, some test runners) and holds a pool thread while it waits. Agents reach for `.Result` when a signature is in the way and for `Thread.Sleep` in retry loops.",
+            Catches: "`.Result`, `.Wait(...)` and `.GetAwaiter().GetResult()` on a `Task` or `ValueTask`, also after `ConfigureAwait`, `Task.WaitAll(...)`, `Task.WaitAny(...)` and `Thread.Sleep(...)`, inside an async method, async lambda or async local function, and inside a lambda passed to `Task.Run`.",
+            Why: "Blocking inside async code can deadlock under a synchronization context (UI, old ASP.NET, some test runners) and holds a pool thread while it waits. Under load every pool thread then waits for work that needs a pool thread to finish: the service gets slow while the CPU is idle and nothing looks expensive. Agents reach for `.Result` when a signature is in the way and for `Thread.Sleep` in retry loops.",
             Bad: """
                  var user = client.GetUserAsync(id).Result;
                  Thread.Sleep(500);
@@ -199,9 +199,14 @@ internal static class Catalog {
                   """,
             Fix: [
                 "`task.Result`, `task.Wait()` and `task.GetAwaiter().GetResult()` become `await task`.",
+                "`task.Wait(time)` and `task.Wait(token)` become `await task.WaitAsync(time)` and `await task.WaitAsync(token)`; where `Wait` returned false, `WaitAsync` throws a `TimeoutException`.",
+                "`Task.WaitAll(tasks)` becomes `await Task.WhenAll(tasks)`, and `Task.WaitAny(tasks)` becomes `await Task.WhenAny(tasks)`, which gives the task and not its index.",
                 "`Thread.Sleep(ms)` becomes `await Task.Delay(ms, cancellationToken)`.",
+                "`Task.Run(() => LoadAsync().Result)` becomes `Task.Run(async () => await LoadAsync())`.",
+                "In a `lock`, an exception filter or a query `await` does not compile: await before it and use the value there, or hold a `SemaphoreSlim` through `await gate.WaitAsync()` in place of the `lock`.",
+                "`ThreadPool.SetMinThreads` or a longer timeout is no fix: the thread stays blocked.",
             ],
-            Silent: "Synchronous methods, where the rule cannot tell whether blocking is safe. A `.Result` after `await Task.WhenAll(...)` is reported; `await task` is right there too."),
+            Silent: "Synchronous methods and lambdas passed to anything but `Task.Run`, where the rule cannot tell whether blocking is safe. A `.Result` after `await Task.WhenAll(...)` is reported; `await task` is right there too."),
         new(
             Id: "WD2003",
             OldId: "AL1304",
@@ -363,8 +368,8 @@ internal static class Catalog {
             Category: "Security",
             Level: Level.Warning,
             Title: "Pass SQL values as parameters",
-            Message: "'{0}' is interpolated into CommandText as a value; pass it as a parameter",
-            Catches: "An interpolated string assigned to `CommandText` of a `DbCommand` or `IDbCommand` with a string hole in value position: anywhere inside a single-quoted literal (`'{name}'`, `LIKE '%{term}%'`, `'{file}.json'`, `SET search_path = '{schema}'`), right after `=`, `<`, `>`, `LIKE`, `BETWEEN` or `BETWEEN … AND`, or in an `IN (…)` or `VALUES (…)` list.",
+            Message: "'{0}' is written into CommandText as a value; pass it as a parameter",
+            Catches: "SQL assigned to `CommandText` of a `DbCommand` or `IDbCommand`, as an interpolated string, with `+` or as a result of `?:` or `switch`, with a string hole in value position: anywhere inside a single-quoted literal (`'{name}'`, `LIKE '%{term}%'`, `'{file}.json'`, `SET search_path = '{schema}'`), right after `=`, `<`, `>`, `LIKE`, `BETWEEN` or `BETWEEN … AND`, or in an `IN (…)` or `VALUES (…)` list.",
             Why: "Agents build SQL with `$\"...{value}...\"` because it reads well. Each hole is an injection point, and a value with a quote breaks the statement.",
             Bad: """
                  command.CommandText = $"SELECT id FROM users WHERE name = '{name}'";
@@ -379,7 +384,7 @@ internal static class Catalog {
                 "A PostgreSQL `SET` takes no parameter: set it through `SELECT set_config('statement_timeout', @ms, true)` instead (`true` for `SET LOCAL`, `false` for the session).",
                 "A table or column name cannot be a parameter: choose it from a fixed list in code, not from input.",
             ],
-            Silent: "Holes outside value position and outside quotes, where a parameter cannot stand (`FROM {table}`, `\"{column}\"`, `{alias}.id`, `SET search_path = {schema}`), which are WD5002's; holes that are not strings (`LIMIT {limit}`), constants, static members (SQL shape decided in code, such as a generated column list), a `switch` or `?:` whose every result is a constant, `string.Join` over such text, an in-file helper called with constants and a local fixed in code (both as WD5002 says), a `Quote…` or `Escape…` call outside quotes, and SQL built elsewhere and assigned as a variable. Inside a single-quoted literal a `Quote…` or `Escape…` call is reported: identifier quoting leaves a `'` in the input free to end the literal."),
+            Silent: "Holes outside value position and outside quotes, where a parameter cannot stand (`FROM {table}`, `\"{column}\"`, `{alias}.id`, `SET search_path = {schema}`), which are WD5002's; holes that are not strings (`LIMIT {limit}`), constants, static members (SQL shape decided in code, such as a generated column list), a `switch` or `?:` whose every result is a constant, `string.Join` over such text, an in-file helper called with constants and a local fixed in code (both as WD5002 says), a `Quote…` or `Escape…` call outside quotes, and SQL built elsewhere and assigned as a variable or joined with `+` (`select + \" LIMIT 1\"`). Inside a single-quoted literal a `Quote…` or `Escape…` call is reported: identifier quoting leaves a `'` in the input free to end the literal."),
         new(
             Id: "WD5002",
             OldId: "",

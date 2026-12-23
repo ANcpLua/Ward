@@ -80,7 +80,7 @@ internal static class Descriptors {
         category: "Async",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "`.Result`, `.Wait()` and `.GetAwaiter().GetResult()` on a `Task` or `ValueTask`, and `Thread.Sleep(...)`, inside an async method, async lambda or async local function. Since 0.0.1 it also reports `Thread.Sleep`, which AL1305 did not. Fix: `task.Result`, `task.Wait()` and `task.GetAwaiter().GetResult()` become `await task`.",
+        description: "`.Result`, `.Wait(...)` and `.GetAwaiter().GetResult()` on a `Task` or `ValueTask`, also after `ConfigureAwait`, `Task.WaitAll(...)`, `Task.WaitAny(...)` and `Thread.Sleep(...)`, inside an async method, async lambda or async local function, and inside a lambda passed to `Task.Run`. Fix: `task.Result`, `task.Wait()` and `task.GetAwaiter().GetResult()` become `await task`.",
         helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD2002.md");
 
     /// <summary>WD2003: Dispose an IAsyncDisposable with await using.</summary>
@@ -164,11 +164,11 @@ internal static class Descriptors {
     internal static readonly DiagnosticDescriptor WD5001 = new(
         id: "WD5001",
         title: "Pass SQL values as parameters",
-        messageFormat: "'{0}' is interpolated into CommandText as a value; pass it as a parameter (ward explain WD5001)",
+        messageFormat: "'{0}' is written into CommandText as a value; pass it as a parameter (ward explain WD5001)",
         category: "Security",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "An interpolated string assigned to `CommandText` of a `DbCommand` or `IDbCommand` with a string hole in value position: anywhere inside a single-quoted literal (`'{name}'`, `LIKE '%{term}%'`, `'{file}.json'`, `SET search_path = '{schema}'`), right after `=`, `<`, `>`, `LIKE`, `BETWEEN` or `BETWEEN … AND`, or in an `IN (…)` or `VALUES (…)` list. Fix: Replace each hole with a placeholder (`@name`, `$1`). In quotes the placeholder replaces the whole literal, quotes included, and the parameter's value carries the literal's other text: `LIKE '%{term}%'` becomes `LIKE @term` with the value `$\"%{term}%\"`.",
+        description: "SQL assigned to `CommandText` of a `DbCommand` or `IDbCommand`, as an interpolated string, with `+` or as a result of `?:` or `switch`, with a string hole in value position: anywhere inside a single-quoted literal (`'{name}'`, `LIKE '%{term}%'`, `'{file}.json'`, `SET search_path = '{schema}'`), right after `=`, `<`, `>`, `LIKE`, `BETWEEN` or `BETWEEN … AND`, or in an `IN (…)` or `VALUES (…)` list. Fix: Replace each hole with a placeholder (`@name`, `$1`). In quotes the placeholder replaces the whole literal, quotes included, and the parameter's value carries the literal's other text: `LIKE '%{term}%'` becomes `LIKE @term` with the value `$\"%{term}%\"`.",
         helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD5001.md");
 
     /// <summary>WD5002: Quote an interpolated SQL name, or choose it in code.</summary>

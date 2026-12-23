@@ -10,9 +10,9 @@ public sealed class WD5001SqlInterpolationAnalyzer : WardAnalyzer {
         context.RegisterSyntaxNodeAction(Analyze, SyntaxKind.SimpleAssignmentExpression);
 
     private static void Analyze(SyntaxNodeAnalysisContext context) {
-        foreach (var (hole, position) in SqlHoles.Find((AssignmentExpressionSyntax)context.Node, context.SemanticModel, context.CancellationToken)) {
+        foreach (var (hole, expression, position) in SqlHoles.Find((AssignmentExpressionSyntax)context.Node, context.SemanticModel, context.CancellationToken)) {
             if (position == SqlPosition.Value) {
-                context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD5001, hole.GetLocation(), hole.Expression.ToString()));
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD5001, hole.GetLocation(), SyntaxFacts.Quote(expression)));
                 return;
             }
         }

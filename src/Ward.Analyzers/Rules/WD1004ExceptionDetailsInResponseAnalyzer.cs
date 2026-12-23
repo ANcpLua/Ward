@@ -19,7 +19,7 @@ public sealed class WD1004ExceptionDetailsInResponseAnalyzer : WardAnalyzer {
             return;
         }
 
-        var shown = isToString ? $"{access.Expression}.ToString()" : access.ToString();
+        var shown = isToString ? $"{SyntaxFacts.Quote(access.Expression)}.ToString()" : SyntaxFacts.Quote(access);
         context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD1004, access.GetLocation(), shown));
     }
 

@@ -18,7 +18,7 @@ Ward rules for C# you write. A build reports each as a warning; `ward explain <I
   reports: An `async void` method that is not an event handler `(object sender, EventArgs e)`, and (new in Ward) an async lambda that becomes a void-returning delegate, such as `items.ForEach(async item => await SaveAsync(item))` or an `Action` parameter.
   instead: Change `void` to `Task`.
 - WD2002 Await instead of blocking in async code
-  reports: `.Result`, `.Wait()` and `.GetAwaiter().GetResult()` on a `Task` or `ValueTask`, and `Thread.Sleep(...)`, inside an async method, async lambda or async local function.
+  reports: `.Result`, `.Wait(...)` and `.GetAwaiter().GetResult()` on a `Task` or `ValueTask`, also after `ConfigureAwait`, `Task.WaitAll(...)`, `Task.WaitAny(...)` and `Thread.Sleep(...)`, inside an async method, async lambda or async local function, and inside a lambda passed to `Task.Run`.
   instead: `task.Result`, `task.Wait()` and `task.GetAwaiter().GetResult()` become `await task`.
 - WD2003 Dispose an IAsyncDisposable with await using
   reports: A `using` declaration or statement inside async code whose type implements `IAsyncDisposable` with a `DisposeAsync` of its own, such as `FileStream`, `ZipArchive`, `NpgsqlConnection`, `AsyncServiceScope` or `CancellationTokenRegistration`.
@@ -42,7 +42,7 @@ Ward rules for C# you write. A build reports each as a warning; `ward explain <I
   reports: `#pragma warning disable` without a comment on the same line, and `[SuppressMessage]` or `[UnconditionalSuppressMessage]` without `Justification`.
   instead: Fix the code the warning is about; `ward explain <ID>` has the fix for Ward's rules.
 - WD5001 Pass SQL values as parameters
-  reports: An interpolated string assigned to `CommandText` of a `DbCommand` or `IDbCommand` with a string hole in value position: anywhere inside a single-quoted literal (`'{name}'`, `LIKE '%{term}%'`, `'{file}.json'`, `SET search_path = '{schema}'`), right after `=`, `<`, `>`, `LIKE`, `BETWEEN` or `BETWEEN … AND`, or in an `IN (…)` or `VALUES (…)` list.
+  reports: SQL assigned to `CommandText` of a `DbCommand` or `IDbCommand`, as an interpolated string, with `+` or as a result of `?:` or `switch`, with a string hole in value position: anywhere inside a single-quoted literal (`'{name}'`, `LIKE '%{term}%'`, `'{file}.json'`, `SET search_path = '{schema}'`), right after `=`, `<`, `>`, `LIKE`, `BETWEEN` or `BETWEEN … AND`, or in an `IN (…)` or `VALUES (…)` list.
   instead: Replace each hole with a placeholder (`@name`, `$1`).
 - WD5002 Quote an interpolated SQL name, or choose it in code
   reports: An interpolated string assigned to `CommandText` of a `DbCommand` or `IDbCommand` with a string hole outside value position and outside single quotes: a name (`FROM {table}`, `"{column}"`, `{alias}.id`), the unquoted value of a `SET name = …` or `SET name TO …` statement (`SET search_path = {schema}`), or any other SQL text, unless the hole is fixed in code.

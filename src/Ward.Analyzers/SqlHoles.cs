@@ -7,45 +7,97 @@ namespace Ward;
 internal enum SqlPosition { Value, Other }
 
 /// <summary>
-/// The string holes of an interpolated string assigned to a DbCommand's CommandText that SQL code does not
-/// fix, with their position. Shared by WD5001 and WD5002. Until 0.1.1 a hole outside value position went
+/// The string holes of the SQL assigned to a DbCommand's CommandText, interpolated or joined with `+`, that code
+/// does not fix, with their position. Shared by WD5001 and WD5002. Until 0.1.1 a hole outside value position went
 /// unreported; a review on 2026-12-11 asked for it back with advice that fits a name, since
 /// `SET search_path = {tenant}` from input is an injection point a parameter cannot close.
 /// </summary>
 internal static class SqlHoles {
-    public static IEnumerable<(InterpolationSyntax Hole, SqlPosition Position)> Find(AssignmentExpressionSyntax assignment, SemanticModel model, CancellationToken cancellationToken) {
-        if (assignment.Right is not InterpolatedStringExpressionSyntax interpolated ||
-            assignment.Left is not MemberAccessExpressionSyntax { Name.Identifier.Text: "CommandText" } target ||
+    public static IEnumerable<(SyntaxNode Hole, ExpressionSyntax Expression, SqlPosition Position)> Find(AssignmentExpressionSyntax assignment, SemanticModel model, CancellationToken cancellationToken) {
+        if (assignment.Left is not MemberAccessExpressionSyntax { Name.Identifier.Text: "CommandText" } target ||
             model.GetSymbolInfo(target, cancellationToken).Symbol is not IPropertySymbol property ||
             !IsDbCommand(property.ContainingType)) {
             yield break;
         }
 
+        foreach (var text in Texts(assignment.Right)) {
+            var parts = new List<Part>();
+            AddParts(text, parts, model, cancellationToken);
+            foreach (var hole in Find(parts, model, cancellationToken)) {
+                yield return hole;
+            }
+        }
+    }
+
+    // The fuzz test put parentheses around the string on 2026-12-23 and both rules went quiet: they looked at
+    // the assigned expression only when it was the interpolated string itself.
+    private static IEnumerable<ExpressionSyntax> Texts(ExpressionSyntax assigned) => assigned switch {
+        ParenthesizedExpressionSyntax inner => Texts(inner.Expression),
+        ConditionalExpressionSyntax choice => Texts(choice.WhenTrue).Concat(Texts(choice.WhenFalse)),
+        SwitchExpressionSyntax choice => choice.Arms.SelectMany(static arm => Texts(arm.Expression)),
+        _ => [assigned],
+    };
+
+    /// <summary>SQL written in code (<see cref="Text"/>) or a hole in it; <see cref="Joined"/> for one that `+` adds.</summary>
+    private readonly struct Part(string? text, SyntaxNode? hole, ExpressionSyntax? expression, bool joined) {
+        public string? Text { get; } = text;
+        public SyntaxNode? Hole { get; } = hole;
+        public ExpressionSyntax? Expression { get; } = expression;
+        public bool Joined { get; } = joined;
+    }
+
+    private static void AddParts(ExpressionSyntax text, List<Part> parts, SemanticModel model, CancellationToken cancellationToken) {
+        switch (text) {
+            case ParenthesizedExpressionSyntax inner:
+                AddParts(inner.Expression, parts, model, cancellationToken);
+                break;
+            case InterpolatedStringExpressionSyntax interpolated:
+                foreach (var content in interpolated.Contents) {
+                    parts.Add(content is InterpolationSyntax hole
+                        ? new Part(null, hole, hole.Expression, joined: false)
+                        : new Part(((InterpolatedStringTextSyntax)content).TextToken.ValueText, null, null, joined: false));
+                }
+
+                break;
+            case var _ when model.GetConstantValue(text, cancellationToken) is { HasValue: true, Value: string constant }:
+                parts.Add(new Part(constant, null, null, joined: false));
+                break;
+            case BinaryExpressionSyntax { RawKind: (int)SyntaxKind.AddExpression } sum:
+                AddParts(sum.Left, parts, model, cancellationToken);
+                AddParts(sum.Right, parts, model, cancellationToken);
+                break;
+            default:
+                parts.Add(new Part(null, text, text, joined: true));
+                break;
+        }
+    }
+
+    private static IEnumerable<(SyntaxNode Hole, ExpressionSyntax Expression, SqlPosition Position)> Find(List<Part> parts, SemanticModel model, CancellationToken cancellationToken) {
         // The SQL before each hole, earlier holes as `?`: a hole's position depends on all of it, since a
         // literal opened before an earlier hole may still be open (`'{lo}-{hi}'`).
         var sql = new StringBuilder();
-        var contents = interpolated.Contents;
-        for (var i = 0; i < contents.Count; i++) {
-            if (contents[i] is InterpolatedStringTextSyntax text) {
-                sql.Append(text.TextToken.ValueText);
-                continue;
-            }
-
-            if (contents[i] is not InterpolationSyntax hole) {
+        for (var i = 0; i < parts.Count; i++) {
+            if (parts[i] is not { Hole: { } hole, Expression: { } expression }) {
+                sql.Append(parts[i].Text);
                 continue;
             }
 
             var before = sql.ToString();
             sql.Append('?');
             var state = Lex(before);
-            if (model.GetTypeInfo(hole.Expression, cancellationToken).Type?.SpecialType is not (SpecialType.System_String or SpecialType.System_Object or SpecialType.System_Char) ||
-                model.GetConstantValue(hole.Expression, cancellationToken).HasValue ||
-                IsFixedInCode(hole.Expression, model, quoting: state.Inside != Inside.SingleQuote, cancellationToken)) {
+            if (model.GetTypeInfo(expression, cancellationToken).Type?.SpecialType is not (SpecialType.System_String or SpecialType.System_Object or SpecialType.System_Char) ||
+                model.GetConstantValue(expression, cancellationToken).HasValue ||
+                IsFixedInCode(expression, model, quoting: state.Inside != Inside.SingleQuote, cancellationToken)) {
                 continue;
             }
 
-            var after = i + 1 < contents.Count && contents[i + 1] is InterpolatedStringTextSyntax following ? following.TextToken.ValueText : "";
-            yield return (hole, IsValuePosition(before, after, state) ? SqlPosition.Value : SqlPosition.Other);
+            if (IsValuePosition(before, i + 1 < parts.Count ? parts[i + 1].Text ?? "" : "", state)) {
+                yield return (hole, expression, SqlPosition.Value);
+            }
+            else if (!parts[i].Joined) {
+                // `select + " LIMIT 1"`: what `+` adds outside value position is SQL built elsewhere.
+                yield return (hole, expression, SqlPosition.Other);
+            }
         }
     }
 

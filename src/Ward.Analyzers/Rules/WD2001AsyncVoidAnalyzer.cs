@@ -27,7 +27,8 @@ public sealed class WD2001AsyncVoidAnalyzer : WardAnalyzer {
 
     private static void Analyze(SyntaxNodeAnalysisContext context) {
         var method = (MethodDeclarationSyntax)context.Node;
-        if (AsyncVoid.Classify(method, context.SemanticModel, context.CancellationToken) is { RequiredBy: null } found) {
+        // A method without a name yet is one being typed.
+        if (!method.Identifier.IsMissing && AsyncVoid.Classify(method, context.SemanticModel, context.CancellationToken) is { RequiredBy: null } found) {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD2001, method.Identifier.GetLocation(), $"'{found.Symbol.Name}'"));
         }
     }
