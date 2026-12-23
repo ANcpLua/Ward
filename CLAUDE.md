@@ -105,8 +105,8 @@ and an emptied or unregistered analyzer passed the gate. The suite:
   checks what holds for every input: no rule throws or hangs, two runs agree, a message is one line and names
   something, the fix WD2001 to WD2003 give compiles, and comments or parentheses change no finding. Its first
   minute on 2026-12-23 found both SQL rules blind to a string in parentheses and messages of two lines. It has
-  no coverage feedback: SharpFuzz's driver needs System V shared memory, so it runs on Linux only
-  (meziantou.net, 2026-12-07); worth another look when this test stops finding anything in a new rule.
+  no coverage feedback: SharpFuzz's driver, libfuzzer-dotnet, has releases for Linux and Windows and none for macOS
+  (v2025.05.02, read 2026-12-23); worth another look when this test stops finding anything in a new rule.
 - CLI: `ward` from the test output as a child process (`WardCli`). The `check` tests build a scratch
   project with `dotnet build`, which takes about a second each.
 

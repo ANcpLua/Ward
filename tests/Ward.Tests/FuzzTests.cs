@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -194,8 +195,10 @@ public sealed class FuzzTests(TestContext testContext) {
     private static void Save(string name, string text) {
         if (s_output is not null) {
             Directory.CreateDirectory(s_output);
-            // A case may hold half a surrogate pair, which the strict UTF-8 of WriteAllText refuses.
-            File.WriteAllBytes(Path.Combine(s_output, name + ".cs"), Encoding.UTF8.GetBytes(text));
+            // UTF-8 has no place for half a surrogate pair, which a case may hold: that one is saved as the UTF-16 it is.
+            var utf8 = Encoding.UTF8.GetBytes(text);
+            File.WriteAllBytes(Path.Combine(s_output, name + ".cs"),
+                Encoding.UTF8.GetString(utf8) == text ? utf8 : MemoryMarshal.AsBytes(("\uFEFF" + text).AsSpan()).ToArray());
         }
     }
 
