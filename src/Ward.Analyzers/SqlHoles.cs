@@ -14,15 +14,13 @@ internal enum SqlPosition { Value, Other }
 /// </summary>
 internal static class SqlHoles {
     public static IEnumerable<(SyntaxNode Hole, ExpressionSyntax Expression, SqlPosition Position)> Find(AssignmentExpressionSyntax assignment, SemanticModel model, CancellationToken cancellationToken) {
-        if (assignment.Left is not MemberAccessExpressionSyntax { Name.Identifier.Text: "CommandText" } target ||
-            model.GetSymbolInfo(target, cancellationToken).Symbol is not IPropertySymbol property ||
+        if (assignment.Left is not (MemberAccessExpressionSyntax { Name.Identifier.Text: "CommandText" } or IdentifierNameSyntax { Identifier.Text: "CommandText" }) ||
+            model.GetSymbolInfo(assignment.Left, cancellationToken).Symbol is not IPropertySymbol property ||
             !IsDbCommand(property.ContainingType)) {
             yield break;
         }
 
-        foreach (var text in Texts(assignment.Right)) {
-            var parts = new List<Part>();
-            AddParts(text, parts, model, cancellationToken);
+        foreach (var parts in ExpandParts(assignment.Right, model, cancellationToken)) {
             foreach (var hole in Find(parts, model, cancellationToken)) {
                 yield return hole;
             }
@@ -35,6 +33,7 @@ internal static class SqlHoles {
         ParenthesizedExpressionSyntax inner => Texts(inner.Expression),
         ConditionalExpressionSyntax choice => Texts(choice.WhenTrue).Concat(Texts(choice.WhenFalse)),
         SwitchExpressionSyntax choice => choice.Arms.SelectMany(static arm => Texts(arm.Expression)),
+        BinaryExpressionSyntax { RawKind: (int)SyntaxKind.CoalesceExpression } coalesce => Texts(coalesce.Left).Concat(Texts(coalesce.Right)),
         _ => [assigned],
     };
 
@@ -46,30 +45,55 @@ internal static class SqlHoles {
         public bool Joined { get; } = joined;
     }
 
-    private static void AddParts(ExpressionSyntax text, List<Part> parts, SemanticModel model, CancellationToken cancellationToken) {
-        switch (text) {
-            case ParenthesizedExpressionSyntax inner:
-                AddParts(inner.Expression, parts, model, cancellationToken);
-                break;
-            case InterpolatedStringExpressionSyntax interpolated:
-                foreach (var content in interpolated.Contents) {
-                    parts.Add(content is InterpolationSyntax hole
-                        ? new Part(null, hole, hole.Expression, joined: false)
-                        : new Part(((InterpolatedStringTextSyntax)content).TextToken.ValueText, null, null, joined: false));
-                }
+    private const int MaxExpandedBranches = 16;
 
+    private static List<List<Part>> ExpandParts(ExpressionSyntax text, SemanticModel model, CancellationToken cancellationToken) {
+        var branches = new List<List<Part>>();
+        foreach (var candidate in Texts(text)) {
+            if (branches.Count >= MaxExpandedBranches) {
                 break;
-            case var _ when model.GetConstantValue(text, cancellationToken) is { HasValue: true, Value: string constant }:
-                parts.Add(new Part(constant, null, null, joined: false));
-                break;
-            case BinaryExpressionSyntax { RawKind: (int)SyntaxKind.AddExpression } sum:
-                AddParts(sum.Left, parts, model, cancellationToken);
-                AddParts(sum.Right, parts, model, cancellationToken);
-                break;
-            default:
-                parts.Add(new Part(null, text, text, joined: true));
-                break;
+            }
+
+            switch (candidate) {
+                case InterpolatedStringExpressionSyntax interpolated: {
+                    var parts = new List<Part>(interpolated.Contents.Count);
+                    foreach (var content in interpolated.Contents) {
+                        parts.Add(content is InterpolationSyntax hole
+                            ? new Part(null, hole, hole.Expression, joined: false)
+                            : new Part(((InterpolatedStringTextSyntax)content).TextToken.ValueText, null, null, joined: false));
+                    }
+
+                    branches.Add(parts);
+                    break;
+                }
+                case var _ when model.GetConstantValue(candidate, cancellationToken) is { HasValue: true, Value: string constant }:
+                    branches.Add([new Part(constant, null, null, joined: false)]);
+                    break;
+                case BinaryExpressionSyntax { RawKind: (int)SyntaxKind.AddExpression } sum: {
+                    var leftBranches = ExpandParts(sum.Left, model, cancellationToken);
+                    var rightBranches = ExpandParts(sum.Right, model, cancellationToken);
+                    foreach (var left in leftBranches) {
+                        foreach (var right in rightBranches) {
+                            if (branches.Count >= MaxExpandedBranches) {
+                                break;
+                            }
+
+                            var combined = new List<Part>(left.Count + right.Count);
+                            combined.AddRange(left);
+                            combined.AddRange(right);
+                            branches.Add(combined);
+                        }
+                    }
+
+                    break;
+                }
+                default:
+                    branches.Add([new Part(null, candidate, candidate, joined: true)]);
+                    break;
+            }
         }
+
+        return branches;
     }
 
     private static IEnumerable<(SyntaxNode Hole, ExpressionSyntax Expression, SqlPosition Position)> Find(List<Part> parts, SemanticModel model, CancellationToken cancellationToken) {
@@ -303,7 +327,7 @@ internal static class SqlHoles {
         }
 
         for (var type = method.ContainingType; type is not null; type = type.BaseType) {
-            if (type is { Name: "DbCommandBuilder", ContainingNamespace: { Name: "Common", ContainingNamespace: { Name: "Data", ContainingNamespace.Name: "System" } } }) {
+            if (type is { Name: "DbCommandBuilder", ContainingNamespace: { Name: "Common", ContainingNamespace: { Name: "Data", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } } }) {
                 return true;
             }
         }
@@ -314,9 +338,21 @@ internal static class SqlHoles {
     // `string.Join(", ", Columns)` or `string.Concat(...)` over fixed text joins names fixed in code (issue 1).
     private static bool IsFixedJoin(IInvocationOperation invocation, Scope scope, int depth) =>
         invocation.TargetMethod is { Name: "Join" or "Concat", ContainingType.SpecialType: SpecialType.System_String } &&
-        invocation.Arguments.All(argument => argument.Value is IArrayCreationOperation { Initializer: { } elements }
-            ? elements.ElementValues.All(element => IsFixedText(element, scope, depth + 1))
-            : IsFixedText(argument.Value, scope, depth + 1));
+        invocation.Arguments.All(argument => UnwrapConversions(argument.Value) switch {
+            IArrayCreationOperation { Initializer: { } elements } =>
+                elements.ElementValues.All(element => IsFixedText(element, scope, depth + 1)),
+            ICollectionExpressionOperation collection =>
+                collection.Elements.All(element => element is not ISpreadOperation && IsFixedText(element, scope, depth + 1)),
+            var value => IsFixedText(value, scope, depth + 1),
+        });
+
+    private static IOperation UnwrapConversions(IOperation operation) {
+        while (operation is IConversionOperation conversion) {
+            operation = conversion.Operand;
+        }
+
+        return operation;
+    }
 
     // A local function, or a private or static method of the same type, declared in this file, called with
     // constant arguments only; its returned expression must be fixed text over its parameters.
@@ -376,33 +412,43 @@ internal static class SqlHoles {
         return false;
     }
 
-    // `x = …`, `x += …`, `(x, _) = …`, `out x`, `ref x`, `x++`.
+    // `x = …`, `x += …`, `(x) = …`, `(x, _) = …`, `out x`, `ref x`, `x++`.
     private static bool IsWrite(ExpressionSyntax target) {
-        while (target.Parent is ArgumentSyntax { Parent: TupleExpressionSyntax tuple } element && element.RefKindKeyword.IsKind(SyntaxKind.None)) {
-            target = tuple;
+        while (true) {
+            if (target.Parent is ParenthesizedExpressionSyntax parenthesized) {
+                target = parenthesized;
+            }
+            else if (target.Parent is ArgumentSyntax { Parent: TupleExpressionSyntax tuple } element && element.RefKindKeyword.IsKind(SyntaxKind.None)) {
+                target = tuple;
+            }
+            else {
+                break;
+            }
         }
 
         return target.Parent switch {
             AssignmentExpressionSyntax assignment => assignment.Left == target,
             ArgumentSyntax argument => !argument.RefKindKeyword.IsKind(SyntaxKind.None),
-            PrefixUnaryExpressionSyntax or PostfixUnaryExpressionSyntax or RefExpressionSyntax => true,
+            PrefixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.PreIncrementExpression or (int)SyntaxKind.PreDecrementExpression } => true,
+            PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.PostIncrementExpression or (int)SyntaxKind.PostDecrementExpression } => true,
+            RefExpressionSyntax => true,
             _ => false,
         };
     }
 
     private static bool IsDbCommand(ITypeSymbol type) {
         for (var current = type; current is not null; current = current.BaseType) {
-            if (current is { Name: "DbCommand", ContainingNamespace: { Name: "Common", ContainingNamespace: { Name: "Data", ContainingNamespace.Name: "System" } } }) {
+            if (current is { Name: "DbCommand", ContainingNamespace: { Name: "Common", ContainingNamespace: { Name: "Data", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } } }) {
                 return true;
             }
 
             foreach (var candidate in current.AllInterfaces) {
-                if (candidate is { Name: "IDbCommand", ContainingNamespace: { Name: "Data", ContainingNamespace.Name: "System" } }) {
+                if (candidate is { Name: "IDbCommand", ContainingNamespace: { Name: "Data", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } }) {
                     return true;
                 }
             }
         }
 
-        return type.TypeKind == TypeKind.Interface && type is { Name: "IDbCommand", ContainingNamespace: { Name: "Data", ContainingNamespace.Name: "System" } };
+        return type.TypeKind == TypeKind.Interface && type is { Name: "IDbCommand", ContainingNamespace: { Name: "Data", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } };
     }
 }

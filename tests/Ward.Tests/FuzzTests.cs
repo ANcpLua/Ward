@@ -37,9 +37,15 @@ public sealed class FuzzTests(TestContext testContext) {
         var findings = new Dictionary<string, string>(StringComparer.Ordinal);
         var clock = Stopwatch.StartNew();
         var (cases, compiled) = (0, 0);
-        for (; seconds is null ? cases < SmokeCases : clock.Elapsed.TotalSeconds < seconds; cases++) {
+        // Seed smoke runs with the fixable true positives so adding unrelated tests never starves fix fuzzing.
+        string[] warmup = seconds is null
+            ? [RuleRegistrationTests.TruePositives["WD2001"], RuleRegistrationTests.TruePositives["WD2002"], RuleRegistrationTests.TruePositives["WD2003"]]
+            : [];
+        for (; seconds is null ? cases < SmokeCases + warmup.Length : clock.Elapsed.TotalSeconds < seconds; cases++) {
             // A longer round starts with the seeds as they are.
-            var source = seconds is not null && cases < seeds.Count ? seeds[cases] : mutator.Next();
+            var source = seconds is not null
+                ? (cases < seeds.Count ? seeds[cases] : mutator.Next())
+                : (cases < warmup.Length ? warmup[cases] : mutator.Next());
             Save("current", source);
             var (problems, compiles, ids) = await CheckAsync(source, testContext.CancellationToken);
             compiled += compiles ? 1 : 0;

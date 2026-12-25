@@ -18,7 +18,7 @@ public sealed class WD7003EmptyUnionAnalyzer : WardAnalyzer {
         var value = context.Operation;
         if (value.IsImplicit ||
             value is IObjectCreationOperation and not
-                { Constructor: { IsImplicitlyDeclared: true, Parameters.Length: 0 }, Initializer: null } ||
+                { Constructor: { IsImplicitlyDeclared: true, Parameters.Length: 0 }, Initializer: null or { Initializers.IsEmpty: true } } ||
             value.Type is not INamedTypeSymbol { TypeKind: TypeKind.Struct, IsUnion: true } union ||
             !IsDeclaredAsUnion(union, context.CancellationToken) ||
             HasNullCase(union) ||

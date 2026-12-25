@@ -33,7 +33,7 @@ Ward rules for C# you write. A build reports each as a warning; `ward explain <I
   reports: `DateTime.Now`, `DateTime.UtcNow`, `DateTimeOffset.Now` and `DateTimeOffset.UtcNow`, where `System.TimeProvider` exists (.NET 8 and later).
   instead: Take `TimeProvider` as a constructor parameter (register `TimeProvider.System` in DI) and call `GetUtcNow()` or `GetLocalNow()`.
 - WD3002 Do not assign to a primary constructor parameter
-  reports: `=`, compound assignment, `??=`, `++`, `--` and deconstruction that write a primary constructor parameter of a class, struct or record.
+  reports: `=`, compound assignment, `??=`, `++`, `--`, deconstruction, and `ref`/`out` arguments that write a primary constructor parameter of a class, struct or record.
   instead: Return a new instance instead of changing state, as in the good example.
 - WD4001 Justify an [ExcludeFromCodeCoverage] that hides branches
   reports: `[ExcludeFromCodeCoverage]` without `Justification` on a type, method or property that contains `if`, `switch`, a loop or a `catch`.

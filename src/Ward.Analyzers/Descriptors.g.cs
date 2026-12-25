@@ -135,7 +135,7 @@ internal static class Descriptors {
         category: "HiddenState",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "`=`, compound assignment, `??=`, `++`, `--` and deconstruction that write a primary constructor parameter of a class, struct or record. Fix: Return a new instance instead of changing state, as in the good example.",
+        description: "`=`, compound assignment, `??=`, `++`, `--`, deconstruction, and `ref`/`out` arguments that write a primary constructor parameter of a class, struct or record. Fix: Return a new instance instead of changing state, as in the good example.",
         helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD3002.md");
 
     /// <summary>WD4001: Justify an [ExcludeFromCodeCoverage] that hides branches.</summary>

@@ -7,7 +7,7 @@ public sealed class WD5001SqlInterpolationAnalyzer : WardAnalyzer {
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Descriptors.WD5001];
 
     protected override void Register(AnalysisContext context) =>
-        context.RegisterSyntaxNodeAction(Analyze, SyntaxKind.SimpleAssignmentExpression);
+        context.RegisterSyntaxNodeAction(Analyze, SyntaxKind.SimpleAssignmentExpression, SyntaxKind.AddAssignmentExpression);
 
     private static void Analyze(SyntaxNodeAnalysisContext context) {
         foreach (var (hole, expression, position) in SqlHoles.Find((AssignmentExpressionSyntax)context.Node, context.SemanticModel, context.CancellationToken)) {

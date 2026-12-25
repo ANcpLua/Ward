@@ -34,6 +34,7 @@ public sealed class WD1001SwallowedExceptionAnalyzer : WardAnalyzer {
 
     private static bool DropsFailure(StatementSyntax statement) => statement switch {
         EmptyStatementSyntax or ContinueStatementSyntax or BreakStatementSyntax => true,
+        YieldStatementSyntax { RawKind: (int)SyntaxKind.YieldBreakStatement } => true,
         ReturnStatementSyntax { Expression: null } => true,
         ReturnStatementSyntax { Expression: { } value } => IsConstantLike(value),
         _ => false,
@@ -43,7 +44,9 @@ public sealed class WD1001SwallowedExceptionAnalyzer : WardAnalyzer {
         LiteralExpressionSyntax or DefaultExpressionSyntax => true,
         CollectionExpressionSyntax { Elements.Count: 0 } => true,
         ParenthesizedExpressionSyntax inner => IsConstantLike(inner.Expression),
-        PrefixUnaryExpressionSyntax { Operand: LiteralExpressionSyntax } => true,
+        PrefixUnaryExpressionSyntax unary => IsConstantLike(unary.Operand),
+        PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression } suppressed => IsConstantLike(suppressed.Operand),
+        CastExpressionSyntax cast => IsConstantLike(cast.Expression),
         _ => false,
     };
 }

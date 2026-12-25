@@ -42,7 +42,7 @@ public sealed class WD2003AwaitUsingAnalyzer : WardAnalyzer {
                 ? context.SemanticModel.GetTypeInfo(expression, context.CancellationToken).Type
                 : null;
         if (type is not null && SyntaxFacts.Implements(type, asyncDisposable) && HasOwnDisposeAsync(type) &&
-            (statement.Declaration is null || !OpenedForReading(statement.Declaration))) {
+            !(statement.Declaration is not null ? OpenedForReading(statement.Declaration) : IsOpenRead(statement.Expression))) {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD2003, statement.UsingKeyword.GetLocation(), type.Name));
         }
     }
@@ -60,13 +60,17 @@ public sealed class WD2003AwaitUsingAnalyzer : WardAnalyzer {
     // flush (nami: two read-only ZipArchive findings judged noise by the feedback agent, 2026-12-11).
     private static bool OpenedForReading(VariableDeclarationSyntax declaration) {
         foreach (var variable in declaration.Variables) {
-            if (variable.Initializer?.Value is not InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name.Identifier.Text: "OpenRead" } }) {
+            if (!IsOpenRead(variable.Initializer?.Value)) {
                 return false;
             }
         }
 
         return declaration.Variables.Count > 0;
     }
+
+    private static bool IsOpenRead(ExpressionSyntax? expression) =>
+        expression is not null &&
+        SyntaxFacts.WithoutParentheses(expression) is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name.Identifier.Text: "OpenRead" } };
 
     private static bool HasOwnDisposeAsync(ITypeSymbol type) {
         for (var current = type; current is not null; current = current.BaseType) {

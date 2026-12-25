@@ -95,12 +95,31 @@ internal static class SyntaxFacts {
 
     private static bool HasAwait(CompilationUnitSyntax unit) {
         foreach (var member in unit.Members) {
-            if (member is GlobalStatementSyntax statement) {
-                foreach (var token in statement.DescendantTokens()) {
-                    if (token.IsKind(SyntaxKind.AwaitKeyword)) {
-                        return true;
-                    }
+            if (member is GlobalStatementSyntax statement && ContainsTopLevelAwait(statement)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool ContainsTopLevelAwait(SyntaxNode root) {
+        foreach (var child in root.ChildNodesAndTokens()) {
+            if (child.IsToken) {
+                if (child.IsKind(SyntaxKind.AwaitKeyword)) {
+                    return true;
                 }
+
+                continue;
+            }
+
+            var node = child.AsNode()!;
+            if (node is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax) {
+                continue;
+            }
+
+            if (ContainsTopLevelAwait(node)) {
+                return true;
             }
         }
 

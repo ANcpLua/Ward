@@ -29,6 +29,10 @@ public sealed class WD1101DiscardedResultAnalyzer : WardAnalyzer {
         if (value is IAwaitOperation awaited) {
             type = awaited.Type;
             value = awaited.Operation;
+            if (value is IInvocationOperation { TargetMethod.Name: "ConfigureAwait", Instance: { } taskExpr } &&
+                taskExpr.Type is INamedTypeSymbol { Name: "Task" or "ValueTask", ContainingNamespace: { Name: "Tasks", ContainingNamespace: { Name: "Threading", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } } }) {
+                value = taskExpr;
+            }
         } else {
             type = value.Type;
         }

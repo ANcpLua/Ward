@@ -43,12 +43,21 @@ public sealed class WD4002SuppressionWithoutReasonAnalyzer : WardAnalyzer {
     private static bool IsExperimentalOptIn(string id, HashSet<string> used) =>
         id.IndexOf("EXP", StringComparison.Ordinal) >= 0 || used.Contains(id);
 
-    /// <summary>The diagnostic IDs of the `[Experimental]` APIs that the names in this file refer to.</summary>
+    /// <summary>The diagnostic IDs of the `[Experimental]` APIs that the syntax in this file refers to.</summary>
     private static HashSet<string> ExperimentalIdsUsed(SyntaxNode root, SemanticModel model, CancellationToken cancellationToken) {
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var seen = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
-        foreach (var name in root.DescendantNodes().OfType<SimpleNameSyntax>()) {
-            var info = model.GetSymbolInfo(name, cancellationToken);
+        foreach (var node in root.DescendantNodes()) {
+            if (node is not (SimpleNameSyntax
+                or BaseObjectCreationExpressionSyntax
+                or ElementAccessExpressionSyntax
+                or BinaryExpressionSyntax
+                or PrefixUnaryExpressionSyntax
+                or PostfixUnaryExpressionSyntax)) {
+                continue;
+            }
+
+            var info = model.GetSymbolInfo(node, cancellationToken);
             if (info.Symbol is { } symbol) {
                 AddExperimentalIds(symbol, ids, seen);
             }
@@ -69,7 +78,7 @@ public sealed class WD4002SuppressionWithoutReasonAnalyzer : WardAnalyzer {
             foreach (var attribute in current.GetAttributes()) {
                 if (attribute.AttributeClass is {
                         Name: "ExperimentalAttribute",
-                        ContainingNamespace: { Name: "CodeAnalysis", ContainingNamespace: { Name: "Diagnostics", ContainingNamespace.Name: "System" } },
+                        ContainingNamespace: { Name: "CodeAnalysis", ContainingNamespace: { Name: "Diagnostics", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } },
                     } &&
                     attribute.ConstructorArguments.Length > 0 &&
                     attribute.ConstructorArguments[0].Value is string id) {
@@ -93,12 +102,13 @@ public sealed class WD4002SuppressionWithoutReasonAnalyzer : WardAnalyzer {
         var attribute = (AttributeSyntax)context.Node;
         var name = attribute.Name switch {
             QualifiedNameSyntax qualified => qualified.Right.Identifier.Text,
+            AliasQualifiedNameSyntax alias => alias.Name.Identifier.Text,
             SimpleNameSyntax simple => simple.Identifier.Text,
             _ => "",
         };
         if (name is not ("SuppressMessage" or "SuppressMessageAttribute" or "UnconditionalSuppressMessage" or "UnconditionalSuppressMessageAttribute") ||
             context.SemanticModel.GetSymbolInfo(attribute, context.CancellationToken).Symbol is not IMethodSymbol {
-                ContainingType.ContainingNamespace: { Name: "CodeAnalysis", ContainingNamespace: { Name: "Diagnostics", ContainingNamespace.Name: "System" } },
+                ContainingType.ContainingNamespace: { Name: "CodeAnalysis", ContainingNamespace: { Name: "Diagnostics", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } },
             }) {
             return;
         }

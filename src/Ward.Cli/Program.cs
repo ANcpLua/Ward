@@ -24,7 +24,7 @@ internal static partial class Program {
           ward version
 
         No tool manifest here? `dnx -y ANcpLua.Ward.Cli <command>` runs any of these without installing
-        (.NET 10 SDK or later), and `dotnet tool install -g ANcpLua.Ward.Cli` puts `ward` on the PATH. The
+        (.NET 11 SDK or later), and `dotnet tool install -g ANcpLua.Ward.Cli` puts `ward` on the PATH. The
         brief is also a file: docs/brief.md in the ANcpLua.Ward package and at
         https://github.com/ANcpLua/Ward/blob/main/docs/brief.md
 
@@ -149,7 +149,7 @@ internal static partial class Program {
     [GeneratedRegex(@"warning WD0000: Ward ran on (?<project>.+?) \((?<files>\d+) files\)")]
     private static partial Regex RanLine();
 
-    [GeneratedRegex(@"\[(?<project>[^\]]+\.(?:cs|es|fs|vb)proj)\]\s*$")]
+    [GeneratedRegex(@"\[(?<project>[^\]]+\.(?:cs|es|fs|vb)proj)(?:::[^\]]+)?\]\s*$")]
     private static partial Regex ProjectSuffix();
 
     /// <summary>`ward check [project or solution] [build options]`: a full build, read by <see cref="Report"/>.</summary>

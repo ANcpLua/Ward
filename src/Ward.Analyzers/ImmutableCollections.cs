@@ -175,8 +175,17 @@ internal sealed class ImmutableCollections {
         }
 
         if (kind is ImmutableCollectionKind.ImmutableArray or ImmutableCollectionKind.Sequence or ImmutableCollectionKind.Set) {
-            return _enumerableOfT is not null &&
-                   ImplementsCovariantEnumerable(compilation, other, immutableType.TypeArguments[0]);
+            if (_enumerableOfT is null) {
+                return false;
+            }
+
+            if (ImplementsCovariantEnumerable(compilation, other, immutableType.TypeArguments[0])) {
+                return true;
+            }
+
+            // Symmetric covariance when the non-immutable side has a broader element type, e.g.
+            // ImmutableList<string>.Equals(object[]).
+            return HasCovariantBaseEnumerable(compilation, other, immutableType.TypeArguments[0]);
         }
 
         var keyType = immutableType.TypeArguments[0];
@@ -215,6 +224,35 @@ internal sealed class ImmutableCollections {
         }
 
         return false;
+    }
+
+    private bool HasCovariantBaseEnumerable(Compilation compilation, ITypeSymbol candidate, ITypeSymbol immutableElement) {
+        if (MatchesReverseEnumerable(compilation, candidate, immutableElement)) {
+            return true;
+        }
+
+        foreach (var iface in candidate.AllInterfaces) {
+            if (MatchesReverseEnumerable(compilation, iface, immutableElement)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool MatchesReverseEnumerable(Compilation compilation, ITypeSymbol type, ITypeSymbol immutableElement) {
+        if (type is not INamedTypeSymbol named ||
+            !SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, _enumerableOfT)) {
+            return false;
+        }
+
+        var otherElement = named.TypeArguments[0];
+        if (SymbolEqualityComparer.Default.Equals(immutableElement, otherElement)) {
+            return true;
+        }
+
+        var conversion = compilation.ClassifyCommonConversion(immutableElement, otherElement);
+        return conversion.IsIdentity || (conversion.IsImplicit && conversion.IsReference);
     }
 
     private bool MatchesEnumerable(Compilation compilation, ITypeSymbol type, ITypeSymbol expectedElement) {

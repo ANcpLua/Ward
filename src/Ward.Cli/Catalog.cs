@@ -303,7 +303,7 @@ internal static class Catalog {
             Level: Level.Warning,
             Title: "Do not assign to a primary constructor parameter",
             Message: "Primary constructor parameter '{0}' is assigned, which turns it into hidden mutable state",
-            Catches: "`=`, compound assignment, `??=`, `++`, `--` and deconstruction that write a primary constructor parameter of a class, struct or record.",
+            Catches: "`=`, compound assignment, `??=`, `++`, `--`, deconstruction, and `ref`/`out` arguments that write a primary constructor parameter of a class, struct or record.",
             Why: "A written primary constructor parameter is a mutable field that its declaration does not show: every member sees the changed value. Agents use the parameter as a counter or a cache because it is in scope.",
             Bad: """
                  sealed class Counter(int start) { public int Next() => ++start; }

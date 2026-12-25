@@ -14,7 +14,8 @@ public sealed class WD1002ExceptionWithoutMessageAnalyzer : WardAnalyzer {
             thrown = conversion.Operand;
         }
 
-        if (thrown is not IObjectCreationOperation { Arguments.Length: 0, Initializer: null, Type: INamedTypeSymbol type } creation) {
+        if (thrown is not IObjectCreationOperation { Initializer: null, Type: INamedTypeSymbol type } creation ||
+            !creation.Arguments.All(static argument => argument.ArgumentKind == ArgumentKind.DefaultValue)) {
             return;
         }
 
@@ -23,7 +24,7 @@ public sealed class WD1002ExceptionWithoutMessageAnalyzer : WardAnalyzer {
         // 34 `throw new NotSupportedException()` in Stream overrides and the like, 2026-12-11), or a name
         // that says what happened, as OperationCanceledException's and TimeoutException's do (the
         // 2026-12-11 debunk).
-        if (type.Name is "NotImplementedException" or "NotSupportedException" or "UnreachableException" or "OperationCanceledException" or "TaskCanceledException" or "TimeoutException" ||
+        if (IsExemptFrameworkException(type) ||
             type.Locations.Any(static location => location.IsInSource) ||
             !HasMessageConstructor(type)) {
             return;
@@ -31,6 +32,22 @@ public sealed class WD1002ExceptionWithoutMessageAnalyzer : WardAnalyzer {
 
         context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD1002, creation.Syntax.GetLocation(), type.Name));
     }
+
+    private static bool IsExemptFrameworkException(INamedTypeSymbol type) => type switch {
+        {
+            Name: "NotImplementedException" or "NotSupportedException" or "OperationCanceledException" or "TimeoutException",
+            ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true },
+        } => true,
+        {
+            Name: "UnreachableException",
+            ContainingNamespace: { Name: "Diagnostics", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } },
+        } => true,
+        {
+            Name: "TaskCanceledException",
+            ContainingNamespace: { Name: "Tasks", ContainingNamespace: { Name: "Threading", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } },
+        } => true,
+        _ => false,
+    };
 
     private static bool HasMessageConstructor(INamedTypeSymbol type) {
         foreach (var constructor in type.InstanceConstructors) {

@@ -8,6 +8,7 @@ public sealed class WD3002PrimaryConstructorParameterAssignedAnalyzer : WardAnal
     protected override void Register(AnalysisContext context) {
         context.RegisterOperationAction(AnalyzeAssignment, OperationKind.SimpleAssignment, OperationKind.CompoundAssignment, OperationKind.CoalesceAssignment, OperationKind.DeconstructionAssignment);
         context.RegisterOperationAction(AnalyzeIncrement, OperationKind.Increment, OperationKind.Decrement);
+        context.RegisterOperationAction(AnalyzeArgument, OperationKind.Argument);
     }
 
     private static void AnalyzeAssignment(OperationAnalysisContext context) =>
@@ -15,6 +16,13 @@ public sealed class WD3002PrimaryConstructorParameterAssignedAnalyzer : WardAnal
 
     private static void AnalyzeIncrement(OperationAnalysisContext context) =>
         Check(((IIncrementOrDecrementOperation)context.Operation).Target, context);
+
+    private static void AnalyzeArgument(OperationAnalysisContext context) {
+        var argument = (IArgumentOperation)context.Operation;
+        if (argument.Parameter?.RefKind is RefKind.Ref or RefKind.Out) {
+            Check(argument.Value, context);
+        }
+    }
 
     private static void Check(IOperation target, OperationAnalysisContext context) {
         if (target is ITupleOperation tuple) {

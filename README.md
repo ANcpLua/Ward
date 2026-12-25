@@ -31,7 +31,7 @@ dotnet ward brief
 ```
 
 In a folder without that manifest, `dotnet ward brief` fails ("Could not execute because the specified
-command or file was not found"). One command works anywhere, without installing anything (.NET 10 SDK or
+command or file was not found"). One command works anywhere, without installing anything (.NET 11 SDK or
 later; checked with SDK 11.0.101 on 2026-12-11):
 
 ```sh

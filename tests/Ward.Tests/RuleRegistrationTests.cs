@@ -118,6 +118,8 @@ public sealed class RuleRegistrationTests(TestContext testContext) {
             """,
     };
 
+    internal static IReadOnlyDictionary<string, string> TruePositives => s_truePositives;
+
     public static IEnumerable<object[]> RuleIds => Catalog.Rules.Select(static rule => new object[] { rule.Id });
 
     [TestMethod]

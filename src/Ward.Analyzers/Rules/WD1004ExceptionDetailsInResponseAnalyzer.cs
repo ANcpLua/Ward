@@ -24,7 +24,8 @@ public sealed class WD1004ExceptionDetailsInResponseAnalyzer : WardAnalyzer {
     }
 
     private static bool IsCatchVariable(ExpressionSyntax expression, SemanticModel model, CancellationToken cancellationToken) {
-        if (expression is not IdentifierNameSyntax || model.GetSymbolInfo(expression, cancellationToken).Symbol is not ILocalSymbol local) {
+        var target = SyntaxFacts.WithoutParentheses(expression);
+        if (target is not IdentifierNameSyntax || model.GetSymbolInfo(target, cancellationToken).Symbol is not ILocalSymbol local) {
             return false;
         }
 
@@ -43,13 +44,17 @@ public sealed class WD1004ExceptionDetailsInResponseAnalyzer : WardAnalyzer {
                 case StatementSyntax or MemberDeclarationSyntax:
                     return false;
                 case ArgumentSyntax { Parent: ArgumentListSyntax { Parent: InvocationExpressionSyntax invocation } }:
-                    return invocation.Expression is MemberAccessExpressionSyntax {
-                               Name.Identifier.Text: "BadRequest" or "Problem" or "StatusCode" or "Json",
-                           } factory &&
-                           model.GetSymbolInfo(factory.Expression, cancellationToken).Symbol is INamedTypeSymbol {
-                               Name: "Results" or "TypedResults",
-                               ContainingNamespace: { Name: "Http", ContainingNamespace: { Name: "AspNetCore", ContainingNamespace: { Name: "Microsoft", ContainingNamespace.IsGlobalNamespace: true } } },
-                           };
+                    if (model.GetSymbolInfo(invocation, cancellationToken).Symbol is IMethodSymbol {
+                            Name: "BadRequest" or "Problem" or "StatusCode" or "Json",
+                            ContainingType: {
+                                Name: "Results" or "TypedResults",
+                                ContainingNamespace: { Name: "Http", ContainingNamespace: { Name: "AspNetCore", ContainingNamespace: { Name: "Microsoft", ContainingNamespace.IsGlobalNamespace: true } } },
+                            },
+                        }) {
+                        return true;
+                    }
+
+                    break;
             }
         }
 

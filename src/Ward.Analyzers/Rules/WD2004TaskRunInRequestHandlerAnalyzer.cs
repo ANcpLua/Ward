@@ -36,8 +36,8 @@ public sealed class WD2004TaskRunInRequestHandlerAnalyzer : WardAnalyzer {
                 continue;
             }
 
-            var isAction = controller is not null && SyntaxFacts.InheritsFrom(owner, controller) && symbol.DeclaredAccessibility == Accessibility.Public;
-            var isHandler = page is not null && SyntaxFacts.InheritsFrom(owner, page) && IsPageHandler(symbol.Name);
+            var isAction = !symbol.IsStatic && controller is not null && SyntaxFacts.InheritsFrom(owner, controller) && symbol.DeclaredAccessibility == Accessibility.Public;
+            var isHandler = !symbol.IsStatic && page is not null && SyntaxFacts.InheritsFrom(owner, page) && symbol.DeclaredAccessibility == Accessibility.Public && IsPageHandler(symbol.Name);
             if (isAction || isHandler) {
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD2004, invocation.GetLocation(), symbol.Name));
             }

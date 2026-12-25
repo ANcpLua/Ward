@@ -1,0 +1,386 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
+
+namespace Ward.Tests;
+
+/// <summary>Regression tests for the 2026-12-25 analyzer and CLI audit findings.</summary>
+[TestClass]
+public sealed class AuditRegressionTests(TestContext testContext) {
+    private static readonly MetadataReference s_aspNetStub = Compiler.Library("AspNetStub", """
+        namespace Microsoft.AspNetCore.Http {
+            public interface IResult { }
+            public static class Results {
+                public static IResult BadRequest(object? error = null) => null!;
+                public static IResult Problem(string? detail = null) => null!;
+            }
+        }
+        namespace Microsoft.AspNetCore.Mvc {
+            public abstract class ControllerBase { }
+        }
+        namespace Microsoft.AspNetCore.Mvc.RazorPages {
+            public abstract class PageModel { }
+        }
+        """);
+
+    private static readonly MetadataReference s_optionalExceptionLib = Compiler.Library("OptionalExceptionLib", """
+        using System;
+        namespace ThirdParty {
+            public sealed class OptionalMessageException(string? message = null) : Exception(message);
+            public sealed class NotImplementedException : Exception {
+                public NotImplementedException() { }
+                public NotImplementedException(string message) : base(message) { }
+            }
+        }
+        """);
+
+    private static readonly MetadataReference s_experimentalCtorAndIndexerLib = Compiler.Library("ExpMemberLib", """
+        using System.Diagnostics.CodeAnalysis;
+        namespace ExpVendor {
+            public sealed class Widget {
+                [Experimental("VND0001")]
+                public Widget() { }
+                public Widget(int x) { }
+                [Experimental("VND0002")]
+                public int this[int i] => i;
+                [Experimental("VND0003")]
+                public static Widget operator +(Widget a, Widget b) => a;
+            }
+        }
+        """);
+
+    private static readonly MetadataReference s_resultStub = Compiler.Library("ResultStub", """
+        using System;
+        using System.Threading.Tasks;
+        namespace ErrorOr {
+            public readonly struct ErrorOr<T> {
+                public bool IsError => false;
+                public Task<ErrorOr<T>> ThenDoAsync(Func<T, Task> action) => Task.FromResult(this);
+                public Task<ErrorOr<T>> NextAsync() => Task.FromResult(this);
+            }
+        }
+        """);
+
+    // Findings #1, #2, #3, #8, #21: SQL hole detection (parenthesized write, +=, object initializer, ??, composite +, source!, collection expression join)
+    [TestMethod]
+    public async Task SqlHoles_ParenthesizedWrite_ObjectInitializer_CompoundAssign_Coalesce_CompositeAdd_AndJoin() {
+        const string source = """
+            using System.Collections.Generic;
+            using System.Data.Common;
+
+            public sealed class FakeCommand : DbCommand {
+                public override string CommandText { get; set; } = "";
+                public override int CommandTimeout { get; set; }
+                public override System.Data.CommandType CommandType { get; set; }
+                public override bool DesignTimeVisible { get; set; }
+                public override System.Data.UpdateRowSource UpdatedRowSource { get; set; }
+                protected override DbConnection? DbConnection { get; set; }
+                protected override DbParameterCollection DbParameterCollection => null!;
+                protected override DbTransaction? DbTransaction { get; set; }
+                public override void Cancel() { }
+                public override int ExecuteNonQuery() => 0;
+                public override object? ExecuteScalar() => null;
+                public override void Prepare() { }
+                protected override DbParameter CreateDbParameter() => null!;
+                protected override DbDataReader ExecuteDbDataReader(System.Data.CommandBehavior behavior) => null!;
+            }
+
+            public static class SqlAudit {
+                private static string Quote(string s) => "\"" + s.Replace("\"", "\"\"") + "\"";
+
+                public static void ParenthesizedReassign(DbCommand cmd, string table) {
+                    var source = Quote(table);
+                    (source) = table;
+                    cmd.CommandText = $"SELECT id FROM {source}";
+                }
+
+                public static void ObjectInitializer(string name) {
+                    _ = new FakeCommand { CommandText = $"SELECT id FROM users WHERE name = '{name}'" };
+                }
+
+                public static void CompoundAssign(DbCommand cmd, string name) {
+                    cmd.CommandText += $" WHERE name = '{name}'";
+                }
+
+                public static void CoalesceAndComposite(DbCommand cmd, string? overrideSql, string name, bool cond) {
+                    cmd.CommandText = overrideSql ?? $"SELECT id FROM users WHERE name = '{name}'";
+                    cmd.CommandText = (cond ? "SELECT 1" : $"SELECT id FROM users WHERE name = '{name}'") + " LIMIT 1";
+                }
+
+                public static void NonMutatingNullForgivingAndCollectionJoin(DbCommand cmd, string table, string a, string b) {
+                    var source = Quote(table);
+                    _ = source!.Length;
+                    cmd.CommandText = $"SELECT id FROM {source}";
+                    cmd.CommandText = $"SELECT {string.Join(", ", [Quote(a), Quote(b)])} FROM users";
+                    cmd.CommandText = $"SELECT {string.Join(", ", (IEnumerable<string>)new[] { Quote(a), Quote(b) })} FROM users";
+                }
+            }
+            """;
+
+        var findings = await Compiler.FindingsAsync(source, testContext.CancellationToken);
+        var wd5001 = findings.Only("WD5001");
+        var wd5002 = findings.Only("WD5002");
+
+        Assert.HasCount(4, wd5001, string.Join('\n', wd5001));
+        Assert.HasCount(1, wd5002, string.Join('\n', wd5002));
+        Assert.Contains("'source'", wd5002[0].GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // Finding #4: AsyncVoid overload returning Func<int> and generic async void method group
+    [TestMethod]
+    public async Task AsyncVoid_NonTaskOverloadAndGenericMethodGroup_ReportWD2005NotWD2001() {
+        const string source = """
+            using System;
+            using System.Threading.Tasks;
+
+            public static class Runner {
+                public static void Run(Action a) => a();
+                public static int Run(Func<int> f) => f();
+            }
+
+            public sealed class Worker {
+                public void Start() => Runner.Run(Process);
+                private async void Process() => await Task.Yield();
+                public Action Make() => Handle<int>;
+                private async void Handle<T>() => await Task.Yield();
+            }
+            """;
+
+        var findings = await Compiler.FindingsAsync(source, testContext.CancellationToken);
+        Assert.IsEmpty(findings.Only("WD2001"), string.Join('\n', findings));
+        Assert.HasCount(2, findings.Only("WD2005"), string.Join('\n', findings));
+    }
+
+    // Findings #5, #6, #11, #12: WD2002 named args, nameof, static lambda CancellationToken, synchronous top-level with nested async lambda
+    [TestMethod]
+    public async Task BlockingWait_NamedArgs_Nameof_StaticLambdaToken_AndTopLevelSync() {
+        const string source = """
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+
+            public static class BlockingAudit {
+                public static async Task NamedWaitAll(Task[] all) {
+                    await Task.Yield();
+                    Task.WaitAll(millisecondsTimeout: 500, tasks: all);
+                }
+
+                public static async Task NamedWait(Task t, CancellationToken stop) {
+                    await Task.Yield();
+                    t.Wait(cancellationToken: stop, millisecondsTimeout: 500);
+                }
+
+                public static async Task<string> NameOfResult(Task<int> task) {
+                    await Task.Yield();
+                    return nameof(Task<int>.Result) + nameof(task.Result);
+                }
+
+                public static Task StaticLambdaNoOuterToken(CancellationToken stop) =>
+                    Task.Run(static () => Thread.Sleep(5));
+            }
+            """;
+
+        var findings = (await Compiler.FindingsAsync(source, testContext.CancellationToken)).Only("WD2002");
+        Assert.HasCount(3, findings, string.Join('\n', findings));
+        Assert.Contains("await Task.WhenAll(all).WaitAsync(TimeSpan.FromMilliseconds(500))", findings[0].GetMessage(CultureInfo.InvariantCulture));
+        Assert.Contains("await t.WaitAsync(TimeSpan.FromMilliseconds(500), stop)", findings[1].GetMessage(CultureInfo.InvariantCulture));
+        Assert.Contains("await Task.Delay(5)", findings[2].GetMessage(CultureInfo.InvariantCulture));
+        Assert.DoesNotContain("stop", findings[2].GetMessage(CultureInfo.InvariantCulture));
+
+        // Finding #12: top-level sync statements with nested async lambda must not trigger WD2002
+        const string topLevel = """
+            using System;
+            using System.Threading.Tasks;
+            Func<Task> work = async () => await Task.Yield();
+            Console.WriteLine(Task.FromResult(1).Result);
+            """;
+        var topCompilation = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create(
+            "TopLevelTest",
+            [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(topLevel, path: "Program.cs")],
+            Compiler.Compile("public static class Dummy {}").References,
+            new Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(OutputKind.ConsoleApplication, nullableContextOptions: NullableContextOptions.Enable));
+        Assert.IsEmpty(Compiler.Errors(topCompilation));
+        var topDiagnostics = await topCompilation.WithAnalyzers(Compiler.Analyzers).GetAnalyzerDiagnosticsAsync(testContext.CancellationToken);
+        Assert.IsEmpty(topDiagnostics.Where(static d => d.Id == "WD2002"));
+    }
+
+    // Finding #7: WD1004 wrapped call, parenthesized (ex), using static Results
+    [TestMethod]
+    public async Task ExceptionDetailsInResponse_WrappedCall_Parenthesized_AndUsingStatic() {
+        const string source = """
+            using System;
+            using Microsoft.AspNetCore.Http;
+            using static Microsoft.AspNetCore.Http.Results;
+
+            public static class Endpoints {
+                public static IResult Wrapped() {
+                    try { throw new InvalidOperationException("boom"); }
+                    catch (Exception ex) { return Results.BadRequest(string.Concat("Failed: ", ex.Message)); }
+                }
+
+                public static IResult Parenthesized() {
+                    try { throw new InvalidOperationException("boom"); }
+                    catch (Exception ex) { return Results.BadRequest((ex).Message); }
+                }
+
+                public static IResult UsingStatic() {
+                    try { throw new InvalidOperationException("boom"); }
+                    catch (Exception ex) { return Problem(ex.Message); }
+                }
+            }
+            """;
+
+        var findings = (await Compiler.FindingsAsync(source, testContext.CancellationToken, s_aspNetStub)).Only("WD1004");
+        Assert.HasCount(3, findings, string.Join('\n', findings));
+    }
+
+    // Finding #20: WD7003 flags `new Pet() { }`
+    [TestMethod]
+    public async Task UnionRules_EmptyObjectInitializer() {
+        const string source = """
+            public sealed record Cat;
+            public sealed record Dog;
+            public union Pet(Cat, Dog);
+
+            public static class UnionAudit {
+                public static Pet EmptyInit() => new Pet() { };
+            }
+            """;
+
+        var findings = await Compiler.FindingsAsync(source, testContext.CancellationToken);
+        Assert.HasCount(1, findings.Only("WD7003"));
+    }
+
+    // Finding #10: WD1101 unwraps ConfigureAwait for tap exemption and real method name
+    [TestMethod]
+    public async Task DiscardedResult_UnwrapsConfigureAwait() {
+        const string source = """
+            using System.Threading.Tasks;
+            using ErrorOr;
+
+            public static class ResultAudit {
+                public static async Task Run(ErrorOr<int> r) {
+                    await r.ThenDoAsync(_ => Task.CompletedTask).ConfigureAwait(false);
+                    await r.NextAsync().ConfigureAwait(false);
+                }
+            }
+            """;
+
+        var findings = (await Compiler.FindingsAsync(source, testContext.CancellationToken, s_resultStub)).Only("WD1101");
+        var single = Assert.ContainsSingle(findings);
+        Assert.Contains("'NextAsync'", single.GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // Findings #13 & #14: WD2003 using(File.OpenRead(path)) and WD2004 static/private controller/page helpers
+    [TestMethod]
+    public async Task AwaitUsing_ExpressionOpenRead_AndTaskRun_StaticAndPrivateHelpers() {
+        const string source = """
+            using System.IO;
+            using System.Threading.Tasks;
+            using Microsoft.AspNetCore.Mvc;
+            using Microsoft.AspNetCore.Mvc.RazorPages;
+
+            public static class Reader {
+                public static async Task ReadAsync(string path) {
+                    using (File.OpenRead(path)) { await Task.Yield(); }
+                }
+            }
+
+            public sealed class HomeController : ControllerBase {
+                public static Task<int> Helper() => Task.Run(() => 1);
+            }
+
+            public sealed class IndexModel : PageModel {
+                private Task<int> OnGetHelper() => Task.Run(() => 1);
+                public static Task<int> OnGetStatic() => Task.Run(() => 1);
+            }
+            """;
+
+        var findings = await Compiler.FindingsAsync(source, testContext.CancellationToken, s_aspNetStub);
+        Assert.IsEmpty(findings.Only("WD2003"), string.Join('\n', findings));
+        Assert.IsEmpty(findings.Only("WD2004"), string.Join('\n', findings));
+    }
+
+    // Findings #15, #16, #18, #19: WD1001, WD1002, WD3002 ref/out, WD6001 reverse covariance
+    [TestMethod]
+    public async Task SwallowedException_OptionalMessageException_PrimaryCtorRefOut_AndReverseCovariance() {
+        const string source = """
+            using System;
+            using System.Collections.Generic;
+            using System.Collections.Immutable;
+
+            public sealed class MiscAudit(int start) {
+                public static string? NullForgiving() { try { return "ok"; } catch (Exception) { return null!; } }
+                public static string? CastNull() { try { return "ok"; } catch (Exception) { return (string?)null; } }
+                public static int NegatedParen() { try { return 1; } catch (Exception) { return -(1); } }
+                public static IEnumerable<int> YieldBreak() {
+                    int value;
+                    try { value = 1; } catch (Exception) { yield break; }
+                    yield return value;
+                }
+
+                public static void OptionalCtor() => throw new ThirdParty.OptionalMessageException();
+                public static void ThirdPartyNotImpl() => throw new ThirdParty.NotImplementedException();
+
+                public void WriteOut() => int.TryParse("0", out start);
+                public void WriteRef() => Bump(ref start);
+                private static void Bump(ref int x) => x++;
+
+                public static bool CovariantArray(ImmutableList<string> a, object[] b) => a.Equals(b);
+            }
+            """;
+
+        var findings = await Compiler.FindingsAsync(source, testContext.CancellationToken, s_optionalExceptionLib);
+        Assert.HasCount(4, findings.Only("WD1001"), string.Join('\n', findings.Only("WD1001")));
+        Assert.HasCount(2, findings.Only("WD1002"), string.Join('\n', findings.Only("WD1002")));
+        Assert.HasCount(2, findings.Only("WD3002"), string.Join('\n', findings.Only("WD3002")));
+        Assert.HasCount(1, findings.Only("WD6001"), string.Join('\n', findings.Only("WD6001")));
+    }
+
+    // Findings #17 & #23: WD4002 experimental ctor/indexer/operator + global::SuppressMessage + custom MyApp.System
+    [TestMethod]
+    public async Task Suppression_ExperimentalCtorIndexerOperator_AndAliasQualifiedSuppressMessage() {
+        const string source = """
+            using ExpVendor;
+            using sda = System.Diagnostics.CodeAnalysis;
+
+            public static class ExpUse {
+            #pragma warning disable VND0001
+                public static Widget Make() => new Widget();
+            #pragma warning restore VND0001
+
+            #pragma warning disable VND0002
+                public static int Index(Widget w) => w[0];
+            #pragma warning restore VND0002
+
+            #pragma warning disable VND0003
+                public static Widget Add(Widget a, Widget b) => a + b;
+            #pragma warning restore VND0003
+
+                [sda::SuppressMessage("Design", "CA1000")]
+                public static void Unjustified() { }
+            }
+            """;
+
+        var findings = (await Compiler.FindingsAsync(source, testContext.CancellationToken, s_experimentalCtorAndIndexerLib)).Only("WD4002");
+        var single = Assert.ContainsSingle(findings);
+        Assert.Contains("CA1000", single.GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // Finding #22 & #23: Ward.Cli help mentions .NET 11 and ProjectSuffix matches multi-targeted builds
+    [TestMethod]
+    public async Task Cli_HelpTargetsNet11_AndCheckReportsMultiTargetedProjectErrors() {
+        using var scratch = new ScratchDirectory();
+        var help = await WardCli.RunAsync(scratch.Path, ["help"], input: "", TimeSpan.FromSeconds(30), testContext.CancellationToken);
+        Assert.Contains(".NET 11 SDK or later", help.Output);
+
+        scratch.Write("Multi.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFrameworks>net10.0;net11.0</TargetFrameworks></PropertyGroup>
+            </Project>
+            """);
+        scratch.Write("Broken.cs", "public static class Broken { public static int X => \"not an int\"; }");
+        var check = await WardCli.RunAsync(scratch.Path, ["check", "-nodeReuse:false", "-p:UseSharedCompilation=false"], input: "", TimeSpan.FromMinutes(4), testContext.CancellationToken);
+        Assert.AreEqual(3, check.ExitCode, check.ToString());
+        Assert.Contains("Multi.csproj", check.Error);
+    }
+}

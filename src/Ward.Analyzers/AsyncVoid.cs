@@ -67,7 +67,7 @@ internal static class AsyncVoid {
             return null;
         }
 
-        foreach (var name in scope.DescendantNodes().OfType<IdentifierNameSyntax>()) {
+        foreach (var name in scope.DescendantNodes().OfType<SimpleNameSyntax>()) {
             if (name.Identifier.ValueText != symbol.Name) {
                 continue;
             }
@@ -75,9 +75,9 @@ internal static class AsyncVoid {
             SyntaxNode reference = name.Parent is MemberAccessExpressionSyntax access && access.Name == name ? access : name;
             if (model.GetOperation(reference, cancellationToken) is IMethodReferenceOperation { Parent: IDelegateCreationOperation creation } target &&
                 SymbolEqualityComparer.Default.Equals(target.Method.OriginalDefinition, symbol) &&
-                creation.Type is INamedTypeSymbol { DelegateInvokeMethod.ReturnsVoid: true } delegateType &&
+                creation.Type is INamedTypeSymbol { DelegateInvokeMethod: { ReturnsVoid: true } } delegateType &&
                 creation.Parent is not IConversionOperation { Type.TypeKind: not TypeKind.Delegate } &&
-                !OverloadTakesValueDelegate(creation.Parent)) {
+                !OverloadTakesValueDelegate(creation.Parent, delegateType, model.Compilation)) {
                 return $"the {delegateType.Name} it is passed as";
             }
         }
@@ -85,19 +85,25 @@ internal static class AsyncVoid {
         return null;
     }
 
-    private static bool OverloadTakesValueDelegate(IOperation? argument) {
+    private static bool OverloadTakesValueDelegate(IOperation? argument, INamedTypeSymbol originalDelegate, Compilation compilation) {
         if (argument is not IArgumentOperation { Parameter: { } parameter } ||
             argument.Parent switch {
                 IInvocationOperation invocation => invocation.TargetMethod,
                 IObjectCreationOperation creation => creation.Constructor,
                 _ => null,
-            } is not { } called) {
+            } is not { } called ||
+            compilation.GetTypeByMetadataName("System.Threading.Tasks.Task") is not { } taskType ||
+            originalDelegate.DelegateInvokeMethod is not { } originalInvoke) {
             return false;
         }
 
         foreach (var member in called.ContainingType.GetMembers(called.Name)) {
-            if (member is IMethodSymbol overload && overload.Parameters.Length > parameter.Ordinal &&
-                overload.Parameters[parameter.Ordinal].Type is INamedTypeSymbol { DelegateInvokeMethod.ReturnsVoid: false }) {
+            if (member is IMethodSymbol overload &&
+                overload.IsStatic == called.IsStatic &&
+                overload.Parameters.Length > parameter.Ordinal &&
+                overload.Parameters[parameter.Ordinal].Type is INamedTypeSymbol { DelegateInvokeMethod: { ReturnsVoid: false } overloadInvoke } &&
+                overloadInvoke.Parameters.Length == originalInvoke.Parameters.Length &&
+                compilation.ClassifyCommonConversion(taskType, overloadInvoke.ReturnType).IsImplicit) {
                 return true;
             }
         }
