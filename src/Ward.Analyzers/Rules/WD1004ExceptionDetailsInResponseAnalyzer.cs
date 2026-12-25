@@ -39,19 +39,42 @@ public sealed class WD1004ExceptionDetailsInResponseAnalyzer : WardAnalyzer {
     }
 
     private static bool IsArgumentOfResponseFactory(SyntaxNode node, SemanticModel model, CancellationToken cancellationToken) {
-        for (var current = node.Parent; current is not null; current = current.Parent) {
+        var previous = node;
+        for (var current = node.Parent; current is not null; previous = current, current = current.Parent) {
             switch (current) {
                 case StatementSyntax or MemberDeclarationSyntax:
                     return false;
+                case MemberAccessExpressionSyntax member when member.Expression == previous && member.Parent is not InvocationExpressionSyntax:
+                    if (model.GetTypeInfo(member, cancellationToken).Type?.SpecialType != SpecialType.System_String) {
+                        return false;
+                    }
+
+                    break;
+                case ConditionalAccessExpressionSyntax conditional when conditional.Expression == previous:
+                    if (model.GetTypeInfo(conditional, cancellationToken).Type?.SpecialType != SpecialType.System_String) {
+                        return false;
+                    }
+
+                    break;
+                case InvocationExpressionSyntax invocation when invocation.Expression == previous:
+                    if (previous != node &&
+                        (model.GetSymbolInfo(invocation, cancellationToken).Symbol is not IMethodSymbol receiverMethod ||
+                         !ForwardsText(receiverMethod))) {
+                        return false;
+                    }
+
+                    break;
                 case ArgumentSyntax { Parent: ArgumentListSyntax { Parent: InvocationExpressionSyntax invocation } }:
-                    if (model.GetSymbolInfo(invocation, cancellationToken).Symbol is IMethodSymbol {
-                            Name: "BadRequest" or "Problem" or "StatusCode" or "Json",
-                            ContainingType: {
-                                Name: "Results" or "TypedResults",
-                                ContainingNamespace: { Name: "Http", ContainingNamespace: { Name: "AspNetCore", ContainingNamespace: { Name: "Microsoft", ContainingNamespace.IsGlobalNamespace: true } } },
-                            },
-                        }) {
+                    if (model.GetSymbolInfo(invocation, cancellationToken).Symbol is not IMethodSymbol method) {
+                        return false;
+                    }
+
+                    if (IsResponseFactory(method)) {
                         return true;
+                    }
+
+                    if (!ForwardsText(method)) {
+                        return false;
                     }
 
                     break;
@@ -60,4 +83,25 @@ public sealed class WD1004ExceptionDetailsInResponseAnalyzer : WardAnalyzer {
 
         return false;
     }
+
+    private static bool IsResponseFactory(IMethodSymbol method) =>
+        method is {
+            Name: "BadRequest" or "Problem" or "StatusCode" or "Json",
+            ContainingType: {
+                Name: "Results" or "TypedResults",
+                ContainingNamespace: {
+                    Name: "Http",
+                    ContainingNamespace: {
+                        Name: "AspNetCore",
+                        ContainingNamespace: { Name: "Microsoft", ContainingNamespace.IsGlobalNamespace: true },
+                    },
+                },
+            },
+        };
+
+    // Only walk through calls that forward string text (string.Concat/Format/Join and string-returning
+    // methods on System.String). Custom helpers (e.g. hashing) or non-string projections stay quiet.
+    private static bool ForwardsText(IMethodSymbol method) =>
+        method.ContainingType.SpecialType == SpecialType.System_String &&
+        method.ReturnType.SpecialType == SpecialType.System_String;
 }

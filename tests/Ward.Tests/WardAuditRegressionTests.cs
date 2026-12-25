@@ -12,6 +12,7 @@ public sealed class AuditRegressionTests(TestContext testContext) {
             public static class Results {
                 public static IResult BadRequest(object? error = null) => null!;
                 public static IResult Problem(string? detail = null) => null!;
+                public static IResult Json(object? data) => null!;
             }
         }
         namespace Microsoft.AspNetCore.Mvc {
@@ -226,6 +227,75 @@ public sealed class AuditRegressionTests(TestContext testContext) {
                     try { throw new InvalidOperationException("boom"); }
                     catch (Exception ex) { return Problem(ex.Message); }
                 }
+            }
+            """;
+
+        var findings = (await Compiler.FindingsAsync(source, testContext.CancellationToken, s_aspNetStub)).Only("WD1004");
+        Assert.HasCount(3, findings, string.Join('\n', findings));
+    }
+
+    // Review follow-up on 2a014a2: 24-arm switch arms beyond 16 still report WD5001, and capped `+` products cover every branch.
+    [TestMethod]
+    public async Task SqlHoles_ManySwitchArmsAndCappedAddProduct_CoverEveryBranch() {
+        static string SwitchWithHole(int armIndex) =>
+            "using System.Data.Common;\npublic static class Q {\n public static void Many(DbCommand cmd, int kind, string name) {\n  cmd.CommandText = kind switch {\n" +
+            string.Join("\n", Enumerable.Range(1, 24).Select(i => i == armIndex ? $"   {i} => $\"SELECT * FROM t WHERE name = '{{name}}'\"," : $"   {i} => \"SELECT {i}\",")) +
+            "\n   _ => \"SELECT 0\",\n  };\n }\n}\n";
+
+        var early = (await Compiler.FindingsAsync(SwitchWithHole(3), testContext.CancellationToken)).Only("WD5001");
+        var late = (await Compiler.FindingsAsync(SwitchWithHole(20), testContext.CancellationToken)).Only("WD5001");
+        Assert.HasCount(1, early, string.Join('\n', early));
+        Assert.HasCount(1, late, string.Join('\n', late));
+
+        const string productSource = """
+            using System.Data.Common;
+            public static class ProductSql {
+                public static void Build(DbCommand cmd, int a, int b, string name) {
+                    var prefix = a switch {
+                        1 => "SELECT 1", 2 => "SELECT 2", 3 => "SELECT 3", 4 => "SELECT 4",
+                        5 => "SELECT 5", 6 => "SELECT 6", 7 => "SELECT 7", _ => "SELECT 8"
+                    };
+                    var suffix = b switch {
+                        1 => " WHERE 1=1", 2 => " WHERE 2=2", 3 => " WHERE 3=3", 4 => " WHERE 4=4",
+                        _ => $" WHERE name = '{name}'"
+                    };
+                    cmd.CommandText = (a switch {
+                        1 => "SELECT 1", 2 => "SELECT 2", 3 => "SELECT 3", 4 => "SELECT 4",
+                        5 => "SELECT 5", _ => "SELECT 6"
+                    }) + (b switch {
+                        1 => " WHERE 1=1", 2 => " WHERE 2=2", 3 => " WHERE 3=3", 4 => " WHERE 4=4",
+                        _ => $" WHERE name = '{name}'"
+                    });
+                    _ = prefix + suffix;
+                }
+            }
+            """;
+
+        var productFindings = (await Compiler.FindingsAsync(productSource, testContext.CancellationToken)).Only("WD5001");
+        Assert.IsNotEmpty(productFindings);
+    }
+
+    // Review follow-up on 2a014a2: WD1004 walks through string forwarding calls, not custom helpers or non-string projections.
+    [TestMethod]
+    public async Task ExceptionDetailsInResponse_ForwardsStringMethodsOnly_IgnoresHashAndLength() {
+        const string source = """
+            using System;
+            using System.Security.Cryptography;
+            using System.Text;
+            using Microsoft.AspNetCore.Http;
+
+            public static class SafeEndpoints {
+                private static string HashTag(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..8];
+                private static string Record(Exception ex) { Console.Error.WriteLine(ex); return "id"; }
+
+                public static IResult Direct() { try { return Results.Json(1); } catch (Exception ex) { return Results.Problem(ex.Message); } }
+                public static IResult Concat() { try { return Results.Json(1); } catch (Exception ex) { return Results.Problem(string.Concat("x ", ex.Message)); } }
+                public static IResult Trimmed() { try { return Results.Json(1); } catch (Exception ex) { return Results.Problem(ex.Message.Trim()); } }
+                public static IResult Hashed() { try { return Results.Json(1); } catch (Exception ex) { return Results.Problem("Error " + HashTag(ex.Message)); } }
+                public static IResult Logged() { try { return Results.Json(1); } catch (Exception ex) { return Results.Problem("Error " + Record(ex)); } }
+                public static IResult MinLength() { try { return Results.Json(1); } catch (Exception ex) { return Results.Json(Math.Min(ex.Message.Length, 5)); } }
+                public static IResult RawLength() { try { return Results.Json(1); } catch (Exception ex) { return Results.Json(ex.Message.Length); } }
+                public static IResult ContainsFlag() { try { return Results.Json(1); } catch (Exception ex) { return Results.Json(ex.Message.Contains("timeout")); } }
             }
             """;
 

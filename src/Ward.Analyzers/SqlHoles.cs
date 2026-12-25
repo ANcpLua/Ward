@@ -45,15 +45,11 @@ internal static class SqlHoles {
         public bool Joined { get; } = joined;
     }
 
-    private const int MaxExpandedBranches = 16;
+    private const int MaxProductBranches = 16;
 
     private static List<List<Part>> ExpandParts(ExpressionSyntax text, SemanticModel model, CancellationToken cancellationToken) {
         var branches = new List<List<Part>>();
         foreach (var candidate in Texts(text)) {
-            if (branches.Count >= MaxExpandedBranches) {
-                break;
-            }
-
             switch (candidate) {
                 case InterpolatedStringExpressionSyntax interpolated: {
                     var parts = new List<Part>(interpolated.Contents.Count);
@@ -72,16 +68,22 @@ internal static class SqlHoles {
                 case BinaryExpressionSyntax { RawKind: (int)SyntaxKind.AddExpression } sum: {
                     var leftBranches = ExpandParts(sum.Left, model, cancellationToken);
                     var rightBranches = ExpandParts(sum.Right, model, cancellationToken);
-                    foreach (var left in leftBranches) {
-                        foreach (var right in rightBranches) {
-                            if (branches.Count >= MaxExpandedBranches) {
-                                break;
-                            }
+                    if (leftBranches.Count == 0 || rightBranches.Count == 0) {
+                        break;
+                    }
 
-                            var combined = new List<Part>(left.Count + right.Count);
-                            combined.AddRange(left);
-                            combined.AddRange(right);
-                            branches.Add(combined);
+                    if ((long)leftBranches.Count * rightBranches.Count <= MaxProductBranches) {
+                        foreach (var left in leftBranches) {
+                            foreach (var right in rightBranches) {
+                                branches.Add(CombineParts(left, right));
+                            }
+                        }
+                    }
+                    else {
+                        // Cap only the cartesian product so every left and every right branch still runs at least once.
+                        var count = Math.Max(leftBranches.Count, rightBranches.Count);
+                        for (var i = 0; i < count; i++) {
+                            branches.Add(CombineParts(leftBranches[i % leftBranches.Count], rightBranches[i % rightBranches.Count]));
                         }
                     }
 
@@ -94,6 +96,13 @@ internal static class SqlHoles {
         }
 
         return branches;
+    }
+
+    private static List<Part> CombineParts(List<Part> left, List<Part> right) {
+        var combined = new List<Part>(left.Count + right.Count);
+        combined.AddRange(left);
+        combined.AddRange(right);
+        return combined;
     }
 
     private static IEnumerable<(SyntaxNode Hole, ExpressionSyntax Expression, SqlPosition Position)> Find(List<Part> parts, SemanticModel model, CancellationToken cancellationToken) {
