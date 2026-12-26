@@ -20,7 +20,7 @@ internal static class Text {
     public static string DescriptorMessage(Rule rule) => $"{rule.Message}{HintPrefix}{rule.Id})";
 
     public static string StripHint(string message) {
-        var at = message.IndexOf(HintPrefix, StringComparison.Ordinal);
+        var at = message.LastIndexOf(HintPrefix, StringComparison.Ordinal);
         return at < 0 ? message : message[..at];
     }
 
@@ -30,8 +30,16 @@ internal static class Text {
     }
 
     public static string RelativePath(string path, string currentDirectory) {
-        var cwd = currentDirectory.TrimEnd('/') + "/";
-        return path.StartsWith(cwd, StringComparison.Ordinal) && cwd.Length <= path.Length ? path[cwd.Length..] : path;
+        var trimmed = currentDirectory.TrimEnd('/', '\\');
+        var slashPrefix = trimmed + "/";
+        if (path.StartsWith(slashPrefix, StringComparison.Ordinal) && slashPrefix.Length <= path.Length) {
+            return path[slashPrefix.Length..];
+        }
+
+        var backslashPrefix = trimmed + "\\";
+        return path.StartsWith(backslashPrefix, StringComparison.Ordinal) && backslashPrefix.Length <= path.Length
+            ? path[backslashPrefix.Length..]
+            : path;
     }
 
     public static string RulesList() {

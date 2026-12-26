@@ -5,7 +5,19 @@ namespace Ward.Cli;
 
 internal static class Generator {
     public static int Run(string[] args) {
-        var check = args.Contains("--check");
+        var check = false;
+        foreach (var arg in args) {
+            if (arg == "--check") {
+                check = true;
+            } else if (arg is "--help" or "-h") {
+                Console.Out.WriteLine("Usage: ward gen [--check]");
+                return 0;
+            } else {
+                Console.Error.WriteLine($"ward gen: unknown argument '{arg}'. Use `ward gen` or `ward gen --check`.");
+                return 2;
+            }
+        }
+
         if (FindRoot() is not { } root) {
             Console.Error.WriteLine("ward gen: run it inside the Ward repository (no Ward.slnx above the current directory).");
             return 2;

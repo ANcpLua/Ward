@@ -20,7 +20,7 @@ public sealed class WD2004TaskRunInRequestHandlerAnalyzer : WardAnalyzer {
 
     private static void Analyze(SyntaxNodeAnalysisContext context, INamedTypeSymbol task, INamedTypeSymbol? controller, INamedTypeSymbol? page) {
         var invocation = (InvocationExpressionSyntax)context.Node;
-        if (invocation.Expression is not MemberAccessExpressionSyntax { Name.Identifier.Text: "Run" } ||
+        if (invocation.Expression is not (MemberAccessExpressionSyntax { Name.Identifier.Text: "Run" } or SimpleNameSyntax { Identifier.Text: "Run" }) ||
             context.SemanticModel.GetSymbolInfo(invocation, context.CancellationToken).Symbol is not IMethodSymbol run ||
             !SymbolEqualityComparer.Default.Equals(run.ContainingType, task)) {
             return;

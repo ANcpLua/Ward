@@ -22,8 +22,12 @@ internal static class Scaffold {
     }
 
     private static int Write((string Root, ScaffoldRequest Request, ScaffoldResult Result) plan) {
-        File.WriteAllText(Path.Combine(plan.Root, "src/Ward.Cli/Catalog.cs"), plan.Result.UpdatedCatalog);
         var analyzerPath = Path.Combine(plan.Root, "src/Ward.Analyzers/Rules", $"{plan.Result.Id}{plan.Request.Name}Analyzer.cs");
+        if (File.Exists(analyzerPath)) {
+            return Fail($"ward new: {analyzerPath} already exists.\n");
+        }
+
+        File.WriteAllText(Path.Combine(plan.Root, "src/Ward.Cli/Catalog.cs"), plan.Result.UpdatedCatalog);
         File.WriteAllText(analyzerPath, plan.Result.AnalyzerSource);
         Console.Out.Write(plan.Result.Output);
         return 0;

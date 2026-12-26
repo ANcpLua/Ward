@@ -207,6 +207,7 @@ internal sealed class ImmutableCollections {
         ImmutableCollectionKind.ImmutableArray => "compare elements with SequenceEqual (or AsSpan().SequenceEqual)",
         ImmutableCollectionKind.Sequence when nullableArray => "unwrap the nullable array and compare elements with SequenceEqual",
         ImmutableCollectionKind.Sequence => "compare elements with SequenceEqual",
+        ImmutableCollectionKind.Set when nullableArray => "unwrap the nullable array and compare elements with SetEquals",
         ImmutableCollectionKind.Set => "compare elements with SetEquals",
         ImmutableCollectionKind.Dictionary => "compare Count and each key-value entry",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),

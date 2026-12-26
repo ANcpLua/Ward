@@ -20,7 +20,7 @@ internal static class TestProjectRules {
         "NUnit", "TUnit", "TUnit.Core", "TUnit.Engine");
 
     private static readonly ImmutableHashSet<string> s_testProperties = ImmutableHashSet.Create(
-        StringComparer.Ordinal,
+        StringComparer.OrdinalIgnoreCase,
         "IsTestProject",
         "IsTestingPlatformApplication");
 

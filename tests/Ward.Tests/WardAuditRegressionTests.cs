@@ -788,4 +788,93 @@ public sealed class AuditRegressionTests(TestContext testContext) {
         var wd4002 = Assert.ContainsSingle(findings.Only("WD4002"));
         Assert.Contains("CA1000", wd4002.GetMessage(CultureInfo.InvariantCulture));
     }
+
+    [TestMethod]
+    public async Task Phase3_LowCoverageFixes_AnalyzerAndCore() {
+        const string source = """
+            using System.Collections.Immutable;
+            using System.Diagnostics.CodeAnalysis;
+            using System.Threading.Tasks;
+            using static System.Threading.Tasks.Task;
+            using Microsoft.AspNetCore.Mvc;
+
+            namespace Microsoft.AspNetCore.Mvc {
+                public abstract class ControllerBase { }
+            }
+
+            public sealed class StaticRunController : ControllerBase {
+                public Task<int> Index() => Run(() => 42);
+            }
+
+            public static class Phase3Cases {
+                public static bool SetVsNullableArray(ImmutableHashSet<int> set, ImmutableArray<int>? maybe) =>
+                    set.Equals(maybe);
+
+                [ExcludeFromCodeCoverage(Justification = "Intentional platform glue")]
+                public static int JustifiedBranch(bool flag) => flag ? 1 : 0;
+
+                [ExcludeFromCodeCoverage]
+                public static int UnjustifiedBranch(bool flag) => flag ? 1 : 0;
+            }
+            """;
+
+        var findings = await Compiler.FindingsAsync(source, testContext.CancellationToken);
+
+        var wd2004 = Assert.ContainsSingle(findings.Only("WD2004"));
+        Assert.Contains("Index", wd2004.GetMessage(CultureInfo.InvariantCulture));
+
+        var wd6001 = Assert.ContainsSingle(findings.Only("WD6001"));
+        Assert.Contains("unwrap the nullable array and compare elements with SetEquals", wd6001.GetMessage(CultureInfo.InvariantCulture));
+
+        var wd4001 = Assert.ContainsSingle(findings.Only("WD4001"));
+        Assert.Contains("UnjustifiedBranch", wd4001.GetMessage(CultureInfo.InvariantCulture));
+        Assert.DoesNotContain("JustifiedBranch", wd4001.GetMessage(CultureInfo.InvariantCulture));
+
+        Assert.IsTrue(TestProjectRules.IsTestProject(new([], [("isTestProject", "true")], [])));
+        Assert.IsTrue(TestProjectRules.IsTestProject(new([], [("istestingplatformapplication", "TRUE")], [])));
+
+        var quoted = "' (ward explain WD5001) x' is written into CommandText (ward explain WD5001)";
+        Assert.AreEqual("' (ward explain WD5001) x' is written into CommandText", Text.StripHint(quoted));
+        Assert.AreEqual(@"src\App.cs", Text.RelativePath(@"C:\repo\src\App.cs", @"C:\repo"));
+        Assert.AreEqual("src/App.cs", Text.RelativePath("/repo/src/App.cs", "/repo/"));
+
+        Assert.Contains("WD1001", Text.RulesList());
+        Assert.Contains("WD1001", Text.Brief());
+        var explainDropped = Text.ExplainAll(["AL1700", "WD1001"]);
+        Assert.AreEqual(0, explainDropped.ExitCode);
+        Assert.Contains("AL1700 is not in Ward", explainDropped.Output);
+        Assert.Contains("WD1001", explainDropped.Output);
+    }
+
+    [TestMethod]
+    public async Task Phase3_CliGenRejectsUnknownFlags_AndNewProtectsExistingAnalyzerFile() {
+        var timeout = TimeSpan.FromSeconds(30);
+        using var scratch = new ScratchDirectory();
+        scratch.Write("Ward.slnx", "<Solution />");
+        scratch.Write("src/Ward.Cli/Catalog.cs", $"public static class Catalog {{\n{ScaffoldCore.Marker}\n}}\n");
+        Directory.CreateDirectory(Path.Combine(scratch.Path, "src", "Ward.Analyzers", "Rules"));
+
+        var genHelp = await WardCli.RunAsync(scratch.Path, ["gen", "--help"], input: "", timeout, testContext.CancellationToken);
+        Assert.AreEqual(0, genHelp.ExitCode, genHelp.ToString());
+        Assert.Contains("Usage: ward gen", genHelp.Output);
+        Assert.IsFalse(File.Exists(Path.Combine(scratch.Path, "docs", "brief.md")));
+
+        var genTypo = await WardCli.RunAsync(scratch.Path, ["gen", "--chcek"], input: "", timeout, testContext.CancellationToken);
+        Assert.AreEqual(2, genTypo.ExitCode, genTypo.ToString());
+        Assert.Contains("unknown argument '--chcek'", genTypo.Error);
+        Assert.IsFalse(File.Exists(Path.Combine(scratch.Path, "docs", "brief.md")));
+
+        var created = await WardCli.RunAsync(scratch.Path, ["new", "SampleRule", "--band=9"], input: "", timeout, testContext.CancellationToken);
+        Assert.AreEqual(0, created.ExitCode, created.ToString());
+        var analyzerFile = Path.Combine(scratch.Path, "src", "Ward.Analyzers", "Rules", "WD9001SampleRuleAnalyzer.cs");
+        Assert.IsTrue(File.Exists(analyzerFile));
+        await File.WriteAllTextAsync(analyzerFile, "// custom hand-written code\n", testContext.CancellationToken);
+
+        // Revert Catalog.cs so WD9001 is computed again while the orphan file exists on disk.
+        scratch.Write("src/Ward.Cli/Catalog.cs", $"public static class Catalog {{\n{ScaffoldCore.Marker}\n}}\n");
+        var overwrite = await WardCli.RunAsync(scratch.Path, ["new", "SampleRule", "--band", "9"], input: "", timeout, testContext.CancellationToken);
+        Assert.AreEqual(2, overwrite.ExitCode, overwrite.ToString());
+        Assert.Contains("already exists", overwrite.Error);
+        Assert.AreEqual("// custom hand-written code\n", await File.ReadAllTextAsync(analyzerFile, testContext.CancellationToken));
+    }
 }
