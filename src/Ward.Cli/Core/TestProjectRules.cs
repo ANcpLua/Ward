@@ -5,9 +5,9 @@ namespace Ward.Cli.Core;
 
 [Fprog.FunctionalCore]
 internal sealed record ProjectFacts(
-    ImmutableArray<string> Sdks,
-    ImmutableArray<(string Name, string Value)> Properties,
-    ImmutableArray<string> PackageIncludes);
+    EquatableArray<string> Sdks,
+    EquatableArray<(string Name, string Value)> Properties,
+    EquatableArray<string> PackageIncludes);
 
 [Fprog.FunctionalCore]
 internal static class TestProjectRules {

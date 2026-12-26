@@ -49,7 +49,7 @@ internal static class Text {
         var text = new StringBuilder();
         text.Append("Ward rules for C# you write. A build reports each as a warning; `ward explain <ID>` or docs/rules/<ID>.md has bad and good code.\n");
         foreach (var rule in Catalog.Rules) {
-            var firstFix = rule.Fix is [var first, ..] ? first : "";
+            var firstFix = rule.Fix.AsSpan() is [var first, ..] ? first : "";
             text.Append(string.Create(CultureInfo.InvariantCulture, $"- {rule.Id} {rule.Title}\n"));
             text.Append(string.Create(CultureInfo.InvariantCulture, $"  reports: {FirstSentence(rule.Catches)}\n"));
             text.Append(string.Create(CultureInfo.InvariantCulture, $"  instead: {FirstSentence(firstFix)}\n"));
@@ -73,8 +73,9 @@ internal static class Text {
         text.Append("Good:\n");
         text.Append(FormatCode(rule.Good));
         text.Append("\nFix:\n");
-        for (var i = 0; i < rule.Fix.Length; i++) {
-            text.Append(string.Create(CultureInfo.InvariantCulture, $"  {i + 1}. {rule.Fix[i]}\n"));
+        var fix = rule.Fix.AsSpan();
+        for (var i = 0; i < fix.Length; i++) {
+            text.Append(string.Create(CultureInfo.InvariantCulture, $"  {i + 1}. {fix[i]}\n"));
         }
 
         text.Append(string.Create(CultureInfo.InvariantCulture, $"Leave alone: {rule.Silent}\n"));

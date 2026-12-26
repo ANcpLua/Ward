@@ -36,6 +36,9 @@ jobs:
         run: |
           dotnet tool restore
           dotnet tool run ref -- effects artifacts/bin/Ward.Cli/release/ward.dll --type 'Ward.Cli.Core.*' --pure
+          dotnet tool run ref -- effects artifacts/bin/Ward.Analyzers/release/Ward.Analyzers.dll --pure \
+            --type 'Ward.AsyncVoid' --type 'Ward.SqlHoles' --type 'Ward.ImmutableCollections' \
+            --type 'Ward.UnionCases' --type 'Ward.Descriptors'
           ! git grep -n '"FP0901' -- '*.cs'
       - name: Tests
         run: dotnet test --solution Ward.slnx -c Release --no-build

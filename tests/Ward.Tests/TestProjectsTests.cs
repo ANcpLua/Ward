@@ -1,4 +1,6 @@
+using Fprog;
 using Ward.Cli;
+using Ward.Cli.Core;
 
 namespace Ward.Tests;
 
@@ -50,6 +52,10 @@ public sealed class TestProjectsTests {
     [DataRow("/r/src/App/App.csproj::TargetFramework=net10.0", "/r/src/App/App.csproj")]
     [DataRow("SomeTarget", null)]
     public void TheProjectPathComesFromTheBuildLineSuffix(string suffix, string? expected) {
-        Assert.AreEqual(expected, TestProjects.ProjectPath(suffix));
+        var actual = TestProjectRules.ProjectPath(suffix) switch {
+            Some<string> path => path.Value,
+            None => null,
+        };
+        Assert.AreEqual(expected, actual);
     }
 }

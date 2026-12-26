@@ -1,13 +1,14 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
+using Fprog;
 
 namespace Ward.Cli.Core;
 
 [Fprog.FunctionalCore]
 internal sealed record GenerationPlan(
     ImmutableSortedDictionary<string, string> FilesToWrite,
-    ImmutableArray<string> FilesToDelete,
+    EquatableArray<string> FilesToDelete,
     string Output,
     string Error,
     int ExitCode);
@@ -107,7 +108,7 @@ internal static class GeneratorCore {
         text.Append("namespace Ward;\n\n");
         text.Append("internal static class Descriptors {\n");
         foreach (var rule in Catalog.Rules) {
-            var firstFix = rule.Fix is [var first, ..] ? first : "";
+            var firstFix = rule.Fix.AsSpan() is [var first, ..] ? first : "";
             var description = Plain(rule.Catches) + " Fix: " + Plain(firstFix);
             var levelName = rule.Level == Level.Error ? "Error" : "Warning";
             text.Append(string.Create(CultureInfo.InvariantCulture, $"    /// <summary>{Xml(rule.Id)}: {Xml(rule.Title)}.</summary>\n"));
@@ -149,8 +150,9 @@ internal static class GeneratorCore {
         text.Append("Good:\n\n```csharp\n");
         text.Append(rule.Good).Append("\n```\n\n");
         text.Append("**Fix.**\n\n");
-        for (var i = 0; i < rule.Fix.Length; i++) {
-            text.Append(string.Create(CultureInfo.InvariantCulture, $"{i + 1}. {rule.Fix[i]}\n"));
+        var fix = rule.Fix.AsSpan();
+        for (var i = 0; i < fix.Length; i++) {
+            text.Append(string.Create(CultureInfo.InvariantCulture, $"{i + 1}. {fix[i]}\n"));
         }
 
         text.Append(string.Create(CultureInfo.InvariantCulture, $"\n**Leave alone.** {rule.Silent}\n\n"));
@@ -182,7 +184,7 @@ internal static class GeneratorCore {
 
     private static string EditorConfig() {
         var sections = Catalog.Rules.Select(static rule => {
-            var firstFix = rule.Fix is [var first, ..] ? first : "";
+            var firstFix = rule.Fix.AsSpan() is [var first, ..] ? first : "";
             return $"# {rule.Id} {rule.Title}. Fix: {Plain(firstFix)}\ndotnet_diagnostic.{rule.Id}.severity = {Text.Level(rule.Level)}";
         });
         return "# Ward rules at their default severity. Written by `ward gen` from src/Ward.Cli/Catalog.cs.\n"

@@ -19,11 +19,11 @@ internal sealed record Rule(
     string Why,
     string Bad,
     string Good,
-    ImmutableArray<string> Fix,
+    EquatableArray<string> Fix,
     string Silent);
 
 [Fprog.FunctionalCore]
-internal sealed record Dropped(ImmutableArray<string> OldIds, string Reason);
+internal sealed record Dropped(EquatableArray<string> OldIds, string Reason);
 
 [Fprog.FunctionalCore]
 internal static class Catalog {

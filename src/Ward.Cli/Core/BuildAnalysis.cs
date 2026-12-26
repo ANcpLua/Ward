@@ -141,8 +141,9 @@ internal static partial class BuildAnalysis {
             }
 
             output.Append("  Fix:\n");
-            for (var i = 0; i < rule.Fix.Length; i++) {
-                output.Append(string.Create(CultureInfo.InvariantCulture, $"    {i + 1}. {rule.Fix[i]}\n"));
+            var fix = rule.Fix.AsSpan();
+            for (var i = 0; i < fix.Length; i++) {
+                output.Append(string.Create(CultureInfo.InvariantCulture, $"    {i + 1}. {fix[i]}\n"));
             }
 
             output.Append(string.Create(CultureInfo.InvariantCulture, $"  Leave alone: {rule.Silent}\n"));
