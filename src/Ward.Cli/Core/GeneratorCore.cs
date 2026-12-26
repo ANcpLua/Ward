@@ -4,6 +4,7 @@ using System.Text;
 
 namespace Ward.Cli.Core;
 
+[Fprog.FunctionalCore]
 internal sealed record GenerationPlan(
     ImmutableSortedDictionary<string, string> FilesToWrite,
     ImmutableArray<string> FilesToDelete,
@@ -11,6 +12,7 @@ internal sealed record GenerationPlan(
     string Error,
     int ExitCode);
 
+[Fprog.FunctionalCore]
 internal static class GeneratorCore {
     public static ImmutableSortedDictionary<string, string> CatalogFiles() {
         var files = ImmutableSortedDictionary.CreateBuilder<string, string>(StringComparer.Ordinal);
@@ -72,12 +74,12 @@ internal static class GeneratorCore {
         var output = new StringBuilder();
         var error = new StringBuilder();
         foreach (var problem in problemList) {
-            error.Append($"ward gen: {problem}\n");
+            error.Append(string.Create(CultureInfo.InvariantCulture, $"ward gen: {problem}\n"));
         }
 
         if (check) {
             foreach (var relative in changedList.Concat(stale)) {
-                error.Append($"ward gen --check: {relative} differs from the catalog; run `ward gen`.\n");
+                error.Append(string.Create(CultureInfo.InvariantCulture, $"ward gen --check: {relative} differs from the catalog; run `ward gen`.\n"));
             }
 
             var drift = changedList.Length + stale.Length + problemList.Length;
@@ -90,7 +92,7 @@ internal static class GeneratorCore {
         output.Append(string.Create(CultureInfo.InvariantCulture,
             $"ward gen: {Catalog.Rules.Length} rules; wrote {changedList.Length} file(s), removed {stale.Length}.\n"));
         foreach (var relative in changedList.Concat(stale)) {
-            output.Append($"  {relative}\n");
+            output.Append(string.Create(CultureInfo.InvariantCulture, $"  {relative}\n"));
         }
 
         return new(toWrite.ToImmutable(), stale, output.ToString(), error.ToString(), problemList.IsEmpty ? 0 : 1);
@@ -106,16 +108,18 @@ internal static class GeneratorCore {
         text.Append("internal static class Descriptors {\n");
         foreach (var rule in Catalog.Rules) {
             var firstFix = rule.Fix is [var first, ..] ? first : "";
-            text.Append($"    /// <summary>{Xml(rule.Id)}: {Xml(rule.Title)}.</summary>\n");
-            text.Append($"    internal static readonly DiagnosticDescriptor {rule.Id} = new(\n");
-            text.Append($"        id: {Literal(rule.Id)},\n");
-            text.Append($"        title: {Literal(rule.Title)},\n");
-            text.Append($"        messageFormat: {Literal(Text.DescriptorMessage(rule))},\n");
-            text.Append($"        category: {Literal(rule.Category)},\n");
-            text.Append($"        defaultSeverity: DiagnosticSeverity.{rule.Level},\n");
+            var description = Plain(rule.Catches) + " Fix: " + Plain(firstFix);
+            var levelName = rule.Level == Level.Error ? "Error" : "Warning";
+            text.Append(string.Create(CultureInfo.InvariantCulture, $"    /// <summary>{Xml(rule.Id)}: {Xml(rule.Title)}.</summary>\n"));
+            text.Append(string.Create(CultureInfo.InvariantCulture, $"    internal static readonly DiagnosticDescriptor {rule.Id} = new(\n"));
+            text.Append(string.Create(CultureInfo.InvariantCulture, $"        id: {Literal(rule.Id)},\n"));
+            text.Append(string.Create(CultureInfo.InvariantCulture, $"        title: {Literal(rule.Title)},\n"));
+            text.Append(string.Create(CultureInfo.InvariantCulture, $"        messageFormat: {Literal(Text.DescriptorMessage(rule))},\n"));
+            text.Append(string.Create(CultureInfo.InvariantCulture, $"        category: {Literal(rule.Category)},\n"));
+            text.Append(string.Create(CultureInfo.InvariantCulture, $"        defaultSeverity: DiagnosticSeverity.{levelName},\n"));
             text.Append("        isEnabledByDefault: true,\n");
-            text.Append($"        description: {Literal(Plain(rule.Catches) + " Fix: " + Plain(firstFix))},\n");
-            text.Append($"        helpLinkUri: {Literal(Catalog.HelpLink(rule.Id))});\n\n");
+            text.Append(string.Create(CultureInfo.InvariantCulture, $"        description: {Literal(description)},\n"));
+            text.Append(string.Create(CultureInfo.InvariantCulture, $"        helpLinkUri: {Literal(Catalog.HelpLink(rule.Id))});\n\n"));
         }
 
         text.Append("    /// <summary>WD0000: not a rule; `ward check` reads it to tell a clean build from one where Ward did not run.</summary>\n");
@@ -127,7 +131,7 @@ internal static class GeneratorCore {
         text.Append("        defaultSeverity: DiagnosticSeverity.Warning,\n");
         text.Append("        isEnabledByDefault: true,\n");
         text.Append("        description: \"Reported only when the build sets WardCheck=true, as `ward check` does.\",\n");
-        text.Append($"        helpLinkUri: \"{Catalog.Repository}#use\",\n");
+        text.Append(string.Create(CultureInfo.InvariantCulture, $"        helpLinkUri: \"{Catalog.Repository}#use\",\n"));
         text.Append("        customTags: WellKnownDiagnosticTags.CompilationEnd);\n");
         text.Append("}\n");
         return text.ToString();
@@ -135,11 +139,11 @@ internal static class GeneratorCore {
 
     private static string RulePage(Rule rule) {
         var text = new StringBuilder();
-        text.Append($"# {rule.Id}: {rule.Title}\n\n");
+        text.Append(string.Create(CultureInfo.InvariantCulture, $"# {rule.Id}: {rule.Title}\n\n"));
         text.Append("<!-- Written by `ward gen` from src/Ward.Cli/Catalog.cs. -->\n\n");
-        text.Append($"{Text.Level(rule.Level)}, {rule.Category}, {Text.Origin(rule)}. Same text as `ward explain {rule.Id}`.\n\n");
-        text.Append($"**Catches.** {rule.Catches}\n\n");
-        text.Append($"**Why it matters in agent-written code.** {rule.Why}\n\n");
+        text.Append(string.Create(CultureInfo.InvariantCulture, $"{Text.Level(rule.Level)}, {rule.Category}, {Text.Origin(rule)}. Same text as `ward explain {rule.Id}`.\n\n"));
+        text.Append(string.Create(CultureInfo.InvariantCulture, $"**Catches.** {rule.Catches}\n\n"));
+        text.Append(string.Create(CultureInfo.InvariantCulture, $"**Why it matters in agent-written code.** {rule.Why}\n\n"));
         text.Append("Bad:\n\n```csharp\n");
         text.Append(rule.Bad).Append("\n```\n\n");
         text.Append("Good:\n\n```csharp\n");
@@ -149,8 +153,8 @@ internal static class GeneratorCore {
             text.Append(string.Create(CultureInfo.InvariantCulture, $"{i + 1}. {rule.Fix[i]}\n"));
         }
 
-        text.Append($"\n**Leave alone.** {rule.Silent}\n\n");
-        text.Append($"Off for a project: `dotnet_diagnostic.{rule.Id}.severity = none` in `.editorconfig`, with a comment that says why.\n");
+        text.Append(string.Create(CultureInfo.InvariantCulture, $"\n**Leave alone.** {rule.Silent}\n\n"));
+        text.Append(string.Create(CultureInfo.InvariantCulture, $"Off for a project: `dotnet_diagnostic.{rule.Id}.severity = none` in `.editorconfig`, with a comment that says why.\n"));
         return text.ToString();
     }
 
@@ -162,15 +166,15 @@ internal static class GeneratorCore {
         text.Append("| --- | --- | --- | --- |\n");
         foreach (var rule in Catalog.Rules) {
             var old = rule.OldId.Length > 0 ? rule.OldId : "new";
-            text.Append($"| [{rule.Id}](rules/{rule.Id}.md) | {Text.Level(rule.Level)} | {rule.Title} | {old} |\n");
+            text.Append(string.Create(CultureInfo.InvariantCulture, $"| [{rule.Id}](rules/{rule.Id}.md) | {Text.Level(rule.Level)} | {rule.Title} | {old} |\n"));
         }
 
         text.Append("\n## ANcpLua.Analyzers rules that did not come along\n\n");
-        text.Append($"Read from {Catalog.SourceCommit}; a rule comes back from there if evidence shows agents need it.\n\n");
+        text.Append(string.Create(CultureInfo.InvariantCulture, $"Read from {Catalog.SourceCommit}; a rule comes back from there if evidence shows agents need it.\n\n"));
         text.Append("| AL IDs | Reason |\n");
         text.Append("| --- | --- |\n");
         foreach (var dropped in Catalog.Dropped) {
-            text.Append($"| {string.Join(", ", dropped.OldIds)} | {dropped.Reason} |\n");
+            text.Append(string.Create(CultureInfo.InvariantCulture, $"| {string.Join(", ", dropped.OldIds)} | {dropped.Reason} |\n"));
         }
 
         return text.ToString();

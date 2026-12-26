@@ -1,12 +1,15 @@
 using System.Collections.Immutable;
+using Fprog;
 
 namespace Ward.Cli.Core;
 
+[Fprog.FunctionalCore]
 internal sealed record ProjectFacts(
     ImmutableArray<string> Sdks,
     ImmutableArray<(string Name, string Value)> Properties,
     ImmutableArray<string> PackageIncludes);
 
+[Fprog.FunctionalCore]
 internal static class TestProjectRules {
     private static readonly ImmutableHashSet<string> s_frameworkPackages = ImmutableHashSet.Create(
         StringComparer.OrdinalIgnoreCase,
@@ -21,10 +24,10 @@ internal static class TestProjectRules {
         "IsTestProject",
         "IsTestingPlatformApplication");
 
-    public static string? ProjectPath(string suffix) {
+    public static Option<string> ProjectPath(string suffix) {
         var at = suffix.IndexOf("::", StringComparison.Ordinal);
         var path = (at < 0 ? suffix : suffix[..at]).Trim();
-        return path.EndsWith("proj", StringComparison.OrdinalIgnoreCase) ? path : null;
+        return path.EndsWith("proj", StringComparison.OrdinalIgnoreCase) ? new Some<string>(path) : new None();
     }
 
     public static bool IsTestProject(ProjectFacts facts) {

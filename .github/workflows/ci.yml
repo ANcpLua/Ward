@@ -32,5 +32,10 @@ jobs:
       - run: dotnet build Ward.slnx -c Release -p:TreatWarningsAsErrors=true
       - name: Generated files match the catalog
         run: dotnet run --project src/Ward.Cli -c Release --no-build -- gen --check
+      - name: Core purity and FP0901 guard
+        run: |
+          dotnet tool restore
+          dotnet tool run ref -- effects artifacts/bin/Ward.Cli/release/ward.dll --type 'Ward.Cli.Core.*' --pure
+          ! git grep -n '"FP0901' -- '*.cs'
       - name: Tests
         run: dotnet test --solution Ward.slnx -c Release --no-build

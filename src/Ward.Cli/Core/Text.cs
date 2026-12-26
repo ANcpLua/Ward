@@ -1,11 +1,14 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
+using Fprog;
 
 namespace Ward.Cli.Core;
 
+[Fprog.FunctionalCore]
 internal sealed record CommandOutput(string Output, string Error, int ExitCode);
 
+[Fprog.FunctionalCore]
 internal static class Text {
     public const string HintPrefix = " (ward explain ";
 
@@ -28,7 +31,7 @@ internal static class Text {
 
     public static string RelativePath(string path, string currentDirectory) {
         var cwd = currentDirectory.TrimEnd('/') + "/";
-        return path.StartsWith(cwd, StringComparison.Ordinal) ? path[cwd.Length..] : path;
+        return path.StartsWith(cwd, StringComparison.Ordinal) && cwd.Length <= path.Length ? path[cwd.Length..] : path;
     }
 
     public static string RulesList() {
@@ -47,9 +50,9 @@ internal static class Text {
         text.Append("Ward rules for C# you write. A build reports each as a warning; `ward explain <ID>` or docs/rules/<ID>.md has bad and good code.\n");
         foreach (var rule in Catalog.Rules) {
             var firstFix = rule.Fix is [var first, ..] ? first : "";
-            text.Append($"- {rule.Id} {rule.Title}\n");
-            text.Append($"  reports: {FirstSentence(rule.Catches)}\n");
-            text.Append($"  instead: {FirstSentence(firstFix)}\n");
+            text.Append(string.Create(CultureInfo.InvariantCulture, $"- {rule.Id} {rule.Title}\n"));
+            text.Append(string.Create(CultureInfo.InvariantCulture, $"  reports: {FirstSentence(rule.Catches)}\n"));
+            text.Append(string.Create(CultureInfo.InvariantCulture, $"  instead: {FirstSentence(firstFix)}\n"));
         }
 
         return text.ToString();
@@ -58,13 +61,13 @@ internal static class Text {
     public static string Explain(Rule rule, string askedFor) {
         var text = new StringBuilder();
         if (!string.Equals(askedFor, rule.Id, StringComparison.OrdinalIgnoreCase)) {
-            text.Append($"{askedFor.ToUpperInvariant()} is {rule.Id} in Ward.\n");
+            text.Append(string.Create(CultureInfo.InvariantCulture, $"{askedFor.ToUpperInvariant()} is {rule.Id} in Ward.\n"));
         }
 
-        text.Append($"{rule.Id}  {rule.Title}\n");
-        text.Append($"{Level(rule.Level)}, {rule.Category}, {Origin(rule)}\n\n");
-        text.Append($"Catches: {rule.Catches}\n");
-        text.Append($"Why it matters in agent-written code: {rule.Why}\n\n");
+        text.Append(string.Create(CultureInfo.InvariantCulture, $"{rule.Id}  {rule.Title}\n"));
+        text.Append(string.Create(CultureInfo.InvariantCulture, $"{Level(rule.Level)}, {rule.Category}, {Origin(rule)}\n\n"));
+        text.Append(string.Create(CultureInfo.InvariantCulture, $"Catches: {rule.Catches}\n"));
+        text.Append(string.Create(CultureInfo.InvariantCulture, $"Why it matters in agent-written code: {rule.Why}\n\n"));
         text.Append("Bad:\n");
         text.Append(FormatCode(rule.Bad));
         text.Append("Good:\n");
@@ -74,8 +77,8 @@ internal static class Text {
             text.Append(string.Create(CultureInfo.InvariantCulture, $"  {i + 1}. {rule.Fix[i]}\n"));
         }
 
-        text.Append($"Leave alone: {rule.Silent}\n");
-        text.Append($"Off for a whole project (.editorconfig, with a comment why): dotnet_diagnostic.{rule.Id}.severity = none\n");
+        text.Append(string.Create(CultureInfo.InvariantCulture, $"Leave alone: {rule.Silent}\n"));
+        text.Append(string.Create(CultureInfo.InvariantCulture, $"Off for a whole project (.editorconfig, with a comment why): dotnet_diagnostic.{rule.Id}.severity = none\n"));
         return text.ToString();
     }
 
@@ -93,14 +96,22 @@ internal static class Text {
             }
 
             var id = ids[i].Trim().TrimEnd(':', ',');
-            if (Catalog.Find(id) is { } rule) {
-                output.Append(Explain(rule, id));
-            } else if (Catalog.FindDropped(id) is { } dropped) {
-                output.Append($"{id.ToUpperInvariant()} is not in Ward: {dropped.Reason}\n");
-                output.Append($"Its source is in {Catalog.SourceCommit}. Treat a finding of it as that package's, not Ward's.\n");
-            } else {
-                error.Append($"ward explain: no rule '{id}'. `ward rules` lists them.\n");
-                status = 2;
+            switch (Catalog.Find(id)) {
+                case Some<Rule> rule:
+                    output.Append(Explain(rule.Value, id));
+                    break;
+                case None:
+                    switch (Catalog.FindDropped(id)) {
+                        case Some<Dropped> dropped:
+                            output.Append(string.Create(CultureInfo.InvariantCulture, $"{id.ToUpperInvariant()} is not in Ward: {dropped.Value.Reason}\n"));
+                            output.Append(string.Create(CultureInfo.InvariantCulture, $"Its source is in {Catalog.SourceCommit}. Treat a finding of it as that package's, not Ward's.\n"));
+                            break;
+                        case None:
+                            error.Append(string.Create(CultureInfo.InvariantCulture, $"ward explain: no rule '{id}'. `ward rules` lists them.\n"));
+                            status = 2;
+                            break;
+                    }
+                    break;
             }
         }
 

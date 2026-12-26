@@ -1,12 +1,16 @@
 using System.Collections.Immutable;
 using System.Xml;
 using System.Xml.Linq;
+using Fprog;
 using Ward.Cli.Core;
 
 namespace Ward.Cli;
 
 internal static class TestProjects {
-    public static string? ProjectPath(string suffix) => TestProjectRules.ProjectPath(suffix);
+    public static string? ProjectPath(string suffix) => TestProjectRules.ProjectPath(suffix) switch {
+        Some<string> path => path.Value,
+        None => null,
+    };
 
     public static bool? IsTestProject(string projectPath) {
         // XDocument.Load(string) treats its argument as a URI and fetches remote URLs

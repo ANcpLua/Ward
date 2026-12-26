@@ -1,22 +1,26 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Fprog;
 
 namespace Ward.Cli.Core;
 
+[Fprog.FunctionalCore]
 internal sealed record ScaffoldRequest(string Name, int Band);
 
+[Fprog.FunctionalCore]
 internal sealed record ScaffoldResult(string Id, string UpdatedCatalog, string AnalyzerSource, string Output);
 
+[Fprog.FunctionalCore]
 internal static partial class ScaffoldCore {
     public const string Marker = "        // `ward new` inserts a rule above this line.";
 
     [GeneratedRegex("^[A-Z][A-Za-z0-9]+$", RegexOptions.CultureInvariant)]
     private static partial Regex PascalCase();
 
-    public static (ScaffoldRequest? Request, string? Error) ParseArgs(ImmutableArray<string> args) {
+    public static Result<ScaffoldRequest, string> ParseArgs(ImmutableArray<string> args) {
         if (args is not [var name, ..] || !PascalCase().IsMatch(name)) {
-            return (null,
+            return new Error<string>(
                 "ward new: give a PascalCase name, such as `ward new ResultIgnoredInLoop --band 1`.\n"
                 + "Bands: 1 failures and results, 2 async, 3 hidden state, 4 hiding problems from tools, 5 security, 6 equality, 7 unions.\n");
         }
@@ -27,11 +31,11 @@ internal static partial class ScaffoldCore {
             if (at + 1 >= args.Length
                 || !int.TryParse(args[at + 1], NumberStyles.Integer, CultureInfo.InvariantCulture, out band)
                 || band is < 1 or > 9) {
-                return (null, "ward new: --band takes a digit from 1 to 9.\n");
+                return new Error<string>("ward new: --band takes a digit from 1 to 9.\n");
             }
         }
 
-        return (new ScaffoldRequest(name, band), null);
+        return new Ok<ScaffoldRequest>(new ScaffoldRequest(name, band));
     }
 
     public static string NextRuleId(int band) {
@@ -44,9 +48,9 @@ internal static partial class ScaffoldCore {
         return string.Create(CultureInfo.InvariantCulture, $"WD{number}");
     }
 
-    public static (ScaffoldResult? Result, string? Error) Build(string catalogContent, ScaffoldRequest request) {
+    public static Result<ScaffoldResult, string> Build(string catalogContent, ScaffoldRequest request) {
         if (!catalogContent.Contains(Marker, StringComparison.Ordinal)) {
-            return (null, "ward new: the insert marker is missing from src/Ward.Cli/Catalog.cs.\n");
+            return new Error<string>("ward new: the insert marker is missing from src/Ward.Cli/Catalog.cs.\n");
         }
 
         var id = NextRuleId(request.Band);
@@ -93,6 +97,6 @@ internal static partial class ScaffoldCore {
             + "  src/Ward.Cli/Catalog.cs                      entry to fill in (every TODO)\n"
             + $"  src/Ward.Analyzers/Rules/{id}{request.Name}Analyzer.cs  analyzer skeleton\n"
             + "Next: fill the entry, `dotnet run --project src/Ward.Cli -- gen`, write the analyzer, build, try it on real code.\n";
-        return (new ScaffoldResult(id, updatedCatalog, analyzerSource, output), null);
+        return new Ok<ScaffoldResult>(new ScaffoldResult(id, updatedCatalog, analyzerSource, output));
     }
 }

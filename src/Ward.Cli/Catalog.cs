@@ -1,9 +1,12 @@
 using System.Collections.Immutable;
+using Fprog;
 
 namespace Ward.Cli.Core;
 
+[Fprog.FunctionalCore]
 internal enum Level { Warning, Error }
 
+[Fprog.FunctionalCore]
 internal sealed record Rule(
     string Id,
     string OldId,
@@ -19,8 +22,10 @@ internal sealed record Rule(
     ImmutableArray<string> Fix,
     string Silent);
 
+[Fprog.FunctionalCore]
 internal sealed record Dropped(ImmutableArray<string> OldIds, string Reason);
 
+[Fprog.FunctionalCore]
 internal static class Catalog {
     public const string SourceCommit = "ANcpLua/ANcpLua.Analyzers@b457a07";
 
@@ -564,27 +569,27 @@ internal static class Catalog {
             "Moving off Newtonsoft.Json is a migration, not a text edit; a banned-symbols list owns it."),
     ];
 
-    public static Rule? Find(string id) {
+    public static Option<Rule> Find(string id) {
         foreach (var rule in Rules) {
             if (string.Equals(rule.Id, id, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(rule.OldId, id, StringComparison.OrdinalIgnoreCase)) {
-                return rule;
+                return new Some<Rule>(rule);
             }
         }
 
-        return null;
+        return new None();
     }
 
-    public static Dropped? FindDropped(string id) {
+    public static Option<Dropped> FindDropped(string id) {
         foreach (var dropped in Dropped) {
             foreach (var old in dropped.OldIds) {
                 if (string.Equals(old, id, StringComparison.OrdinalIgnoreCase)) {
-                    return dropped;
+                    return new Some<Dropped>(dropped);
                 }
             }
         }
 
-        return null;
+        return new None();
     }
 
     public static string HelpLink(string id) => $"{Repository}/blob/main/docs/rules/{id}.md";

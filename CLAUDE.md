@@ -7,12 +7,11 @@ people who use it; this file is for agents who change it.
 ## Architecture
 
 ```text
-src/Ward.Cli/Catalog.cs            every rule's text: ID, old AL ID, title, message, what it catches,
+src/Ward.Cli/Catalog.cs            every rule's text (Ward.Cli.Core): ID, old AL ID, title, message, what it catches,
                                    why it matters for agents, bad and good code, fix steps, what it leaves alone
-src/Ward.Cli/Program.cs, Text.cs   the commands: brief, rules, explain, why, check, gen, new, version
-src/Ward.Cli/TestProjects.cs       `--skip-tests`: test-ness of the project a build line names, from its project file
-src/Ward.Cli/Generator.cs          `ward gen`: writes the files below from the catalog
-src/Ward.Cli/Scaffold.cs           `ward new`: catalog entry with the next free ID + analyzer skeleton
+src/Ward.Cli/Core/                 pure core ([Fprog.FunctionalCore] per type): Text, TestProjectRules,
+                                   BuildAnalysis, GeneratorCore, ScaffoldCore
+src/Ward.Cli/Program.cs, Generator.cs, Scaffold.cs, TestProjects.cs   imperative shell: args, console, fs, dotnet build, XML load
 src/Ward.Analyzers/Rules/          one analyzer per rule, `WD####NameAnalyzer.cs`; finds the code, nothing else
 src/Ward.Analyzers/AsyncVoid.cs, SqlHoles.cs, ImmutableCollections.cs   detection two rules share: WD2001/WD2005 split async void by
                                    whether something requires the `void`, WD5001/WD5002 split SQL holes by position,
@@ -77,13 +76,18 @@ standing rule since 2026-12-11: a rule that isn't meaningful, cohesive or useful
 ```bash
 heavy dotnet build Ward.slnx -c Release          # warnings are errors in Release (ANcpLua.NET.Sdk)
 dotnet artifacts/bin/Ward.Cli/release/ward.dll gen --check   # exit 1 on drift, or an analyzer file without a catalog entry
+dotnet tool restore
+dotnet tool run ref -- effects artifacts/bin/Ward.Cli/release/ward.dll --type 'Ward.Cli.Core.*' --pure
+! git grep -n '"FP0901' -- '*.cs'
 heavy dotnet test --solution Ward.slnx -c Release --no-build
 ```
 
 The build takes ANcpLua.NET.Sdk, MSTest.Sdk and the .NET SDK at the versions in `global.json`;
-`Directory.Build.props` names ANcpLua.NET.Sdk once. `heavy` (~/.local/bin) makes heavy steps on this Mac
-take turns; exit 75 means retry. `ci.yml` runs the same three steps, and `publish.yml` runs them before it
-packs.
+`Directory.Build.props` names ANcpLua.NET.Sdk once. `Ward.Cli.Core` types carry `[Fprog.FunctionalCore]`
+(`ANcpLua.Fprog.Analyzers`, `PrivateAssets="all"`) and are held pure by both the Fprog build rules and
+`ref effects --type 'Ward.Cli.Core.*' --pure`. `heavy` (~/.local/bin) makes heavy steps on this Mac
+take turns; exit 75 means retry. `ci.yml` runs the gate, and `publish.yml` runs the build, `gen --check`
+and tests before it packs.
 
 ## Tests
 

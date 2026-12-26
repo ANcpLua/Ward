@@ -1,31 +1,36 @@
+using Fprog;
 using Ward.Cli.Core;
 
 namespace Ward.Cli;
 
 internal static class Scaffold {
     public static int Run(string[] args) {
-        var (request, argError) = ScaffoldCore.ParseArgs([.. args]);
-        if (request is null) {
-            Console.Error.Write(argError);
-            return 2;
-        }
+        var plan = ScaffoldCore.ParseArgs([.. args])
+            .Bind(request => FindRootResult()
+                .Bind(root => ScaffoldCore.Build(File.ReadAllText(Path.Combine(root, "src/Ward.Cli/Catalog.cs")), request)
+                    .Map(result => (Root: root, Request: request, Result: result))));
 
-        if (Generator.FindRoot() is not { } root) {
-            Console.Error.WriteLine("ward new: run it inside the Ward repository.");
-            return 2;
-        }
+        return plan switch {
+            Error<string> error => Fail(error.Reason),
+            Ok<(string Root, ScaffoldRequest Request, ScaffoldResult Result)> ok => Write(ok.Value),
+        };
+    }
 
-        var catalogPath = Path.Combine(root, "src/Ward.Cli/Catalog.cs");
-        var (result, buildError) = ScaffoldCore.Build(File.ReadAllText(catalogPath), request);
-        if (result is null) {
-            Console.Error.Write(buildError);
-            return 2;
-        }
+    private static int Fail(string message) {
+        Console.Error.Write(message);
+        return 2;
+    }
 
-        File.WriteAllText(catalogPath, result.UpdatedCatalog);
-        var analyzerPath = Path.Combine(root, "src/Ward.Analyzers/Rules", $"{result.Id}{request.Name}Analyzer.cs");
-        File.WriteAllText(analyzerPath, result.AnalyzerSource);
-        Console.Out.Write(result.Output);
+    private static int Write((string Root, ScaffoldRequest Request, ScaffoldResult Result) plan) {
+        File.WriteAllText(Path.Combine(plan.Root, "src/Ward.Cli/Catalog.cs"), plan.Result.UpdatedCatalog);
+        var analyzerPath = Path.Combine(plan.Root, "src/Ward.Analyzers/Rules", $"{plan.Result.Id}{plan.Request.Name}Analyzer.cs");
+        File.WriteAllText(analyzerPath, plan.Result.AnalyzerSource);
+        Console.Out.Write(plan.Result.Output);
         return 0;
     }
+
+    private static Result<string, string> FindRootResult() =>
+        Generator.FindRoot() is { } root
+            ? new Ok<string>(root)
+            : new Error<string>("ward new: run it inside the Ward repository.\n");
 }

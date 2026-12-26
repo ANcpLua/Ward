@@ -1,3 +1,4 @@
+using Fprog;
 using Ward.Cli.Core;
 
 namespace Ward.Tests;
@@ -133,7 +134,12 @@ public sealed class RuleRegistrationTests(TestContext testContext) {
     [TestMethod]
     [DynamicData(nameof(RuleIds))]
     public void EachRuleHasOneAnalyzerNamedAfterIt(string id) {
-        var rule = Catalog.Find(id)!;
+        if (Catalog.Find(id) is not Some<Rule> found) {
+            Assert.Fail($"{id} is missing from the catalog.");
+            return;
+        }
+
+        var rule = found.Value;
         var analyzer = Assert.ContainsSingle(candidate => candidate.GetType().Name == $"{rule.Id}{rule.Name}Analyzer", Compiler.Analyzers);
 
         Assert.AreEqual(rule.Id, string.Join(", ", analyzer.SupportedDiagnostics.Select(static descriptor => descriptor.Id)));
@@ -142,7 +148,10 @@ public sealed class RuleRegistrationTests(TestContext testContext) {
     [TestMethod]
     [DynamicData(nameof(RuleIds))]
     public async Task EachRuleReportsItsTruePositive(string id) {
-        Assert.IsTrue(s_truePositives.TryGetValue(id, out var source), $"{id} has no true-positive case here; add one.");
+        if (!s_truePositives.TryGetValue(id, out var source)) {
+            Assert.Fail($"{id} has no true-positive case here; add one.");
+            return;
+        }
 
         var findings = await Compiler.FindingsAsync(source, testContext.CancellationToken);
 
