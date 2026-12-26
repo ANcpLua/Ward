@@ -20,7 +20,7 @@ public sealed class WD7003EmptyUnionAnalyzer : WardAnalyzer {
             value is IObjectCreationOperation and not
                 { Constructor: { IsImplicitlyDeclared: true, Parameters.Length: 0 }, Initializer: null or { Initializers.IsEmpty: true } } ||
             value.Type is not INamedTypeSymbol { TypeKind: TypeKind.Struct, IsUnion: true } union ||
-            !IsDeclaredAsUnion(union, context.CancellationToken) ||
+            !UnionCases.IsDeclaredAsUnion(union, context.CancellationToken) ||
             HasNullCase(union) ||
             IsUnusedOutput(value)) {
             return;
@@ -28,14 +28,6 @@ public sealed class WD7003EmptyUnionAnalyzer : WardAnalyzer {
 
         context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7003, value.Syntax.GetLocation(), UnionCases.Spell(union, value)));
     }
-
-    // A struct with a [Union] attribute of its own can give its zero value a case; what `union` declares cannot.
-    private static bool IsDeclaredAsUnion(INamedTypeSymbol union, CancellationToken cancellationToken) =>
-        union.DeclaringSyntaxReferences.IsEmpty
-            ? union.GetMembers("Value").OfType<IPropertySymbol>().Any(static value =>
-                value.GetMethod is { } getter && getter.GetAttributes().Any(static attribute =>
-                    attribute.AttributeClass?.Name == "CompilerGeneratedAttribute"))
-            : union.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax(cancellationToken) is UnionDeclarationSyntax);
 
     // `union Reading(double, string?)`: null is one of its cases, and the compiler asks each switch for it.
     private static bool HasNullCase(INamedTypeSymbol union) => union.InstanceConstructors.Any(static constructor =>

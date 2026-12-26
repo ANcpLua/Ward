@@ -18,28 +18,50 @@ internal static partial class ScaffoldCore {
     [GeneratedRegex("^[A-Z][A-Za-z0-9]+$", RegexOptions.CultureInvariant)]
     private static partial Regex PascalCase();
 
+    [GeneratedRegex(@"Id:\s*""WD(?<num>\d+)""", RegexOptions.CultureInvariant)]
+    private static partial Regex CatalogRuleId();
+
     public static Result<ScaffoldRequest, string> ParseArgs(ImmutableArray<string> args) {
-        if (args is not [var name, ..] || !PascalCase().IsMatch(name)) {
+        if (args.AsSpan() is not [var name, .. var rest] || !PascalCase().IsMatch(name)) {
             return new Error<string>(
                 "ward new: give a PascalCase name, such as `ward new ResultIgnoredInLoop --band 1`.\n"
                 + "Bands: 1 failures and results, 2 async, 3 hidden state, 4 hiding problems from tools, 5 security, 6 equality, 7 unions.\n");
         }
 
         var band = 1;
-        var at = args.IndexOf("--band");
-        if (at >= 0) {
-            if (at + 1 >= args.Length
-                || !int.TryParse(args[at + 1], NumberStyles.Integer, CultureInfo.InvariantCulture, out band)
-                || band is < 1 or > 9) {
+        while (rest.Length > 0) {
+            if (rest is ["--band", var bandText, .. var afterBand]) {
+                if (!int.TryParse(bandText, NumberStyles.Integer, CultureInfo.InvariantCulture, out band)
+                    || band is < 1 or > 9) {
+                    return new Error<string>("ward new: --band takes a digit from 1 to 9.\n");
+                }
+                rest = afterBand;
+            } else if (rest is ["--band"]) {
                 return new Error<string>("ward new: --band takes a digit from 1 to 9.\n");
+            } else if (rest is [var arg, .. var afterArg]) {
+                if (arg.AsSpan() is ['-', '-', 'b', 'a', 'n', 'd', '=', .. var value]) {
+                    if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out band)
+                        || band is < 1 or > 9) {
+                        return new Error<string>("ward new: --band takes a digit from 1 to 9.\n");
+                    }
+                    rest = afterArg;
+                } else {
+                    return new Error<string>($"ward new: unknown argument '{arg}'. Use `--band <1-9>`.\n");
+                }
             }
         }
 
         return new Ok<ScaffoldRequest>(new ScaffoldRequest(name, band));
     }
 
-    public static string NextRuleId(int band) {
-        var used = Catalog.Rules.Select(static rule => rule.Id).ToImmutableHashSet(StringComparer.Ordinal);
+    public static string NextRuleId(int band) => NextRuleId(string.Empty, band);
+
+    public static string NextRuleId(string catalogContent, int band) {
+        var used = Catalog.Rules.Select(static rule => rule.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (Match match in CatalogRuleId().Matches(catalogContent)) {
+            used.Add("WD" + match.Groups["num"].Value);
+        }
+
         var number = band * 1000 + 1;
         while (used.Contains(string.Create(CultureInfo.InvariantCulture, $"WD{number}"))) {
             number++;
@@ -53,7 +75,7 @@ internal static partial class ScaffoldCore {
             return new Error<string>("ward new: the insert marker is missing from src/Ward.Cli/Catalog.cs.\n");
         }
 
-        var id = NextRuleId(request.Band);
+        var id = NextRuleId(catalogContent, request.Band);
         var entry = $$""""
                     new(
                         Id: "{{id}}",

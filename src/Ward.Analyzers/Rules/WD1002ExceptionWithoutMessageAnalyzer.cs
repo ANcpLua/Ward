@@ -53,7 +53,8 @@ public sealed class WD1002ExceptionWithoutMessageAnalyzer : WardAnalyzer {
         foreach (var constructor in type.InstanceConstructors) {
             if (constructor.DeclaredAccessibility == Accessibility.Public &&
                 constructor.Parameters.Length >= 1 &&
-                constructor.Parameters[0].Type.SpecialType == SpecialType.System_String) {
+                constructor.Parameters[0].Type.SpecialType == SpecialType.System_String &&
+                constructor.Parameters.Skip(1).All(static p => p.IsOptional)) {
                 return true;
             }
         }

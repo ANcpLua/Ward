@@ -32,12 +32,30 @@ internal static partial class BuildAnalysis {
             return lineOrder != 0 ? lineOrder : StringComparer.Ordinal.Compare(left.Place, right.Place);
         });
 
+    public static ImmutableArray<string> SplitArgumentLines(ImmutableArray<string> args) {
+        if (args.IsEmpty) {
+            return [];
+        }
+
+        var lines = ImmutableArray.CreateBuilder<string>();
+        var separateArgs = args.Length > 1 && args.Any(static arg => BuildLine().IsMatch(arg.Trim()));
+        if (separateArgs) {
+            foreach (var arg in args) {
+                lines.AddRange(arg.Split('\n'));
+            }
+        } else {
+            lines.AddRange(string.Join(" ", args).Split('\n'));
+        }
+
+        return lines.ToImmutable();
+    }
+
     public static ImmutableArray<string> ExtractProjectPaths(ImmutableArray<string> lines) {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var result = ImmutableArray.CreateBuilder<string>();
         foreach (var raw in lines) {
             var match = BuildLine().Match(raw.Trim());
-            if (!match.Success || !Catalog.Find(match.Groups["id"].Value).IsSome) {
+            if (!match.Success || !Catalog.FindById(match.Groups["id"].Value).IsSome) {
                 continue;
             }
 
@@ -72,7 +90,7 @@ internal static partial class BuildAnalysis {
             }
 
             var id = match.Groups["id"].Value;
-            switch (Catalog.Find(id)) {
+            switch (Catalog.FindById(id)) {
                 case None:
                     if (id != "WD0000") {
                         otherIds[id] = otherIds.GetValueOrDefault(id) + 1;

@@ -77,7 +77,7 @@ public sealed class WD2002BlockingWaitInAsyncAnalyzer : WardAnalyzer {
             case "Sleep" when Called(context, call) is { } sleep && SymbolEqualityComparer.Default.Equals(sleep.ContainingType, known.Thread) && call.ArgumentList.Arguments.Count == 1:
                 var token = TokenInScope(context, call) is { } name ? $", {name}" : "";
                 Report(context, known, call, call.GetLocation(), "Thread.Sleep",
-                    $"await {Spell(context, known.Task, call)}.Delay({SyntaxFacts.Quote(call.ArgumentList.Arguments[0])}{token})", "");
+                    $"await {Spell(context, known.Task, call)}.Delay({SyntaxFacts.Quote(call.ArgumentList.Arguments[0].Expression)}{token})", "");
                 break;
         }
     }

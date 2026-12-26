@@ -569,6 +569,16 @@ internal static class Catalog {
             "Moving off Newtonsoft.Json is a migration, not a text edit; a banned-symbols list owns it."),
     ];
 
+    public static Option<Rule> FindById(string id) {
+        foreach (var rule in Rules) {
+            if (string.Equals(rule.Id, id, StringComparison.OrdinalIgnoreCase)) {
+                return new Some<Rule>(rule);
+            }
+        }
+
+        return new None();
+    }
+
     public static Option<Rule> Find(string id) {
         foreach (var rule in Rules) {
             if (string.Equals(rule.Id, id, StringComparison.OrdinalIgnoreCase) ||

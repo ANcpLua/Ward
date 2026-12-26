@@ -103,11 +103,33 @@ internal static class AsyncVoid {
                 overload.Parameters.Length > parameter.Ordinal &&
                 overload.Parameters[parameter.Ordinal].Type is INamedTypeSymbol { DelegateInvokeMethod: { ReturnsVoid: false } overloadInvoke } &&
                 overloadInvoke.Parameters.Length == originalInvoke.Parameters.Length &&
+                ParametersCompatible(overloadInvoke, originalInvoke, compilation) &&
                 compilation.ClassifyCommonConversion(taskType, overloadInvoke.ReturnType).IsImplicit) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    private static bool ParametersCompatible(IMethodSymbol overloadInvoke, IMethodSymbol originalInvoke, Compilation compilation) {
+        for (var i = 0; i < overloadInvoke.Parameters.Length; i++) {
+            var expected = overloadInvoke.Parameters[i];
+            var actual = originalInvoke.Parameters[i];
+            if (expected.RefKind != actual.RefKind) {
+                return false;
+            }
+
+            if (expected.RefKind != RefKind.None) {
+                if (!SymbolEqualityComparer.Default.Equals(expected.Type, actual.Type)) {
+                    return false;
+                }
+            } else if (!SymbolEqualityComparer.Default.Equals(expected.Type, actual.Type) &&
+                       !compilation.ClassifyCommonConversion(expected.Type, actual.Type).IsImplicit) {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

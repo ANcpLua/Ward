@@ -14,8 +14,15 @@ internal enum SqlPosition { Value, Other }
 /// </summary>
 internal static class SqlHoles {
     public static IEnumerable<(SyntaxNode Hole, ExpressionSyntax Expression, SqlPosition Position)> Find(AssignmentExpressionSyntax assignment, SemanticModel model, CancellationToken cancellationToken) {
-        if (assignment.Left is not (MemberAccessExpressionSyntax { Name.Identifier.Text: "CommandText" } or IdentifierNameSyntax { Identifier.Text: "CommandText" }) ||
-            model.GetSymbolInfo(assignment.Left, cancellationToken).Symbol is not IPropertySymbol property ||
+        var target = assignment.Left switch {
+            MemberAccessExpressionSyntax { Name.Identifier.Text: "CommandText" } member => (SyntaxNode)member,
+            IdentifierNameSyntax { Identifier.Text: "CommandText" } name => name,
+            MemberBindingExpressionSyntax { Name.Identifier.Text: "CommandText" } binding => binding,
+            ConditionalAccessExpressionSyntax { WhenNotNull: MemberBindingExpressionSyntax { Name.Identifier.Text: "CommandText" } binding } => binding,
+            _ => null,
+        };
+        if (target is null ||
+            model.GetSymbolInfo(target, cancellationToken).Symbol is not IPropertySymbol property ||
             !IsDbCommand(property.ContainingType)) {
             yield break;
         }
@@ -31,6 +38,8 @@ internal static class SqlHoles {
     // the assigned expression only when it was the interpolated string itself.
     private static IEnumerable<ExpressionSyntax> Texts(ExpressionSyntax assigned) => assigned switch {
         ParenthesizedExpressionSyntax inner => Texts(inner.Expression),
+        PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression } suppressed => Texts(suppressed.Operand),
+        CastExpressionSyntax cast => Texts(cast.Expression),
         ConditionalExpressionSyntax choice => Texts(choice.WhenTrue).Concat(Texts(choice.WhenFalse)),
         SwitchExpressionSyntax choice => choice.Arms.SelectMany(static arm => Texts(arm.Expression)),
         BinaryExpressionSyntax { RawKind: (int)SyntaxKind.CoalesceExpression } coalesce => Texts(coalesce.Left).Concat(Texts(coalesce.Right)),
@@ -437,7 +446,7 @@ internal static class SqlHoles {
 
         return target.Parent switch {
             AssignmentExpressionSyntax assignment => assignment.Left == target,
-            ArgumentSyntax argument => !argument.RefKindKeyword.IsKind(SyntaxKind.None),
+            ArgumentSyntax argument => argument.RefKindKeyword.IsKind(SyntaxKind.RefKeyword) || argument.RefKindKeyword.IsKind(SyntaxKind.OutKeyword),
             PrefixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.PreIncrementExpression or (int)SyntaxKind.PreDecrementExpression } => true,
             PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.PostIncrementExpression or (int)SyntaxKind.PostDecrementExpression } => true,
             RefExpressionSyntax => true,

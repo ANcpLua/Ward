@@ -1,4 +1,7 @@
+using System.Collections.Immutable;
+using Fprog;
 using Microsoft.CodeAnalysis;
+using Ward.Cli.Core;
 using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace Ward.Tests;
@@ -452,5 +455,202 @@ public sealed class AuditRegressionTests(TestContext testContext) {
         var check = await WardCli.RunAsync(scratch.Path, ["check", "-nodeReuse:false", "-p:UseSharedCompilation=false"], input: "", TimeSpan.FromMinutes(4), testContext.CancellationToken);
         Assert.AreEqual(3, check.ExitCode, check.ToString());
         Assert.Contains("Multi.csproj", check.Error);
+    }
+
+    [TestMethod]
+    public async Task WD7001_CustomNonNullableUnion_OrPrecedence_AndSingleLeafClosedClass() {
+        const string source = """
+            using System;
+            public readonly record struct Some<T>(T Value) where T : notnull;
+            public readonly record struct None;
+            [System.Runtime.CompilerServices.Union]
+            public readonly struct NonNullOption<T> : System.Runtime.CompilerServices.IUnion where T : notnull {
+                private static readonly object s_none = new None();
+                private readonly bool _isSome;
+                private readonly T? _value;
+                public NonNullOption(Some<T> some) { _isSome = true; _value = some.Value; }
+                public NonNullOption(None none) { }
+                public object Value => _isSome && _value is not null ? new Some<T>(_value) : s_none;
+            }
+            public interface IMarker { string Name { get; } }
+            public sealed record Cat(string Name) : IMarker;
+            public sealed record Dog(string Name) : IMarker;
+            public union Pet(Cat, Dog);
+            public closed record SingleBase : IMarker { public string Name => "b"; }
+            public sealed record OnlyLeaf : SingleBase;
+
+            public static class Cases {
+                public static int OptExpr(NonNullOption<int> opt) => opt switch {
+                    Some<int> s => s.Value,
+                    _ => 0,
+                };
+                public static int OptStmt(NonNullOption<int> opt) {
+                    switch (opt) {
+                        case Some<int> s: return s.Value;
+                        default: return 0;
+                    }
+                }
+                public static int OrVar(Pet p) => p switch {
+                    Cat => 1,
+                    (IMarker or null) and var x => x is null ? 0 : 2,
+                };
+                public static int SingleLeaf(SingleBase b) => b switch {
+                    IMarker => 1,
+                };
+            }
+            """;
+
+        var findings = (await Compiler.FindingsAsync(source, testContext.CancellationToken)).Only("WD7001");
+        Assert.HasCount(4, findings, string.Join('\n', findings));
+
+        var optExprMsg = findings[0].GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains("write what it stands for: None (", optExprMsg);
+        Assert.DoesNotContain("or null", optExprMsg);
+
+        var optStmtMsg = findings[1].GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains("write what it stands for: None (", optStmtMsg);
+        Assert.DoesNotContain("or null", optStmtMsg);
+
+        var orVarMsg = findings[2].GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains("(Dog or null) and (IMarker or null) and var x", orVarMsg);
+
+        var singleLeafMsg = findings[3].GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains("write what it stands for: OnlyLeaf", singleLeafMsg);
+    }
+
+    [TestMethod]
+    public async Task WD1004_WD1002_WD2002_WD2005_And_SqlHoles_EdgeCases() {
+        var multiParamExceptionLib = Compiler.Library("MultiExLib", """
+            namespace MultiExLib {
+                public class CodedException : System.Exception {
+                    public CodedException() { }
+                    public CodedException(string tag, int code) : base(tag) { }
+                }
+            }
+            """);
+
+        const string source = """
+            using System;
+            using System.Data;
+            using System.Data.Common;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Microsoft.AspNetCore.Http;
+
+            namespace Microsoft.AspNetCore.Http {
+                public static class Results {
+                    public static object Problem(string detail) => detail;
+                    public static object BadRequest(object value) => value;
+                }
+            }
+
+            public static class Runner {
+                public static void Run(Action<int> a) => a(1);
+                public static void Run(Func<string, Task> f) { }
+            }
+
+            public sealed class EdgeHost {
+                public static object ResponseCondition(bool flag) {
+                    try { if (flag) throw new InvalidOperationException("x"); return new object(); }
+                    catch (Exception ex) { return Results.Problem(ex.StackTrace is null ? "no trace" : "has trace"); }
+                }
+
+                public static object ResponseComparison(bool flag) {
+                    try { if (flag) throw new InvalidOperationException("x"); return new object(); }
+                    catch (Exception ex) { return Results.BadRequest(ex.Message != ""); }
+                }
+
+                public static void ThrowMultiRequiredCtor() => throw new MultiExLib.CodedException();
+
+                public static async Task NamedSleep() {
+                    await Task.Yield();
+                    Thread.Sleep(millisecondsTimeout: 50);
+                }
+
+                public void StartMismatchedOverload() => Runner.Run(OnInt);
+                private async void OnInt(int x) => await Task.Yield();
+
+                public static void SqlConditionalAndUnwrap(DbCommand? cmd, string name) {
+                    cmd?.CommandText = $"SELECT id FROM users WHERE name = '{name}'";
+                    if (cmd is not null) {
+                        cmd.CommandText = ($"SELECT id FROM users WHERE name = '{name}'")!;
+                        cmd.CommandText = (string)$"SELECT id FROM users WHERE name = '{name}'";
+                    }
+                }
+
+                public static void SqlInParamNotWrite(DbCommand cmd) {
+                    var table = "users";
+                    Observe(in table);
+                    cmd.CommandText = $"SELECT id FROM {table}";
+                }
+
+                private static void Observe(in string value) => _ = value.Length;
+            }
+            """;
+
+        var findings = await Compiler.FindingsAsync(source, testContext.CancellationToken, multiParamExceptionLib);
+
+        Assert.IsEmpty(findings.Only("WD1004"), string.Join('\n', findings.Only("WD1004")));
+        Assert.IsEmpty(findings.Only("WD1002"), string.Join('\n', findings.Only("WD1002")));
+
+        var wd2002 = Assert.ContainsSingle(findings.Only("WD2002"));
+        Assert.Contains("Task.Delay(50)", wd2002.GetMessage(CultureInfo.InvariantCulture));
+        Assert.DoesNotContain("millisecondsTimeout:", wd2002.GetMessage(CultureInfo.InvariantCulture));
+
+        Assert.IsEmpty(findings.Only("WD2001"), string.Join('\n', findings.Only("WD2001")));
+        Assert.ContainsSingle(findings.Only("WD2005"));
+
+        Assert.HasCount(3, findings.Only("WD5001"), string.Join('\n', findings.Only("WD5001")));
+        Assert.IsEmpty(findings.Only("WD5002"), string.Join('\n', findings.Only("WD5002")));
+    }
+
+    [TestMethod]
+    public void CliCore_WhyIgnoresOldAlIds_SplitsMultiArgLines_AndScaffoldHandlesBandEqualsAndCatalogContent() {
+        var alLines = ImmutableArray.Create(
+            "/src/A.cs(10,5): warning AL1305: legacy blocking wait [/src/A.csproj]",
+            "/src/B.cs(20,5): warning AL1309: legacy catch [/src/B.csproj]");
+        Assert.IsEmpty(BuildAnalysis.ExtractProjectPaths(alLines));
+        var alReport = BuildAnalysis.RenderWhyReport(alLines, "/src", skipTests: false, rebuilt: false, ImmutableDictionary<string, bool>.Empty);
+        Assert.AreEqual(0, alReport.FindingCount);
+        Assert.Contains("AL1305", alReport.Output);
+        Assert.Contains("AL1309", alReport.Output);
+
+        var split = BuildAnalysis.SplitArgumentLines([
+            "/src/A.cs(10,5): warning WD1001: msg a [/src/A.csproj]",
+            "/src/B.cs(20,5): warning WD2002: msg b [/src/B.csproj]",
+        ]);
+        Assert.HasCount(2, split);
+        var multiReport = BuildAnalysis.RenderWhyReport(split, "/src", skipTests: false, rebuilt: false, ImmutableDictionary<string, bool>.Empty);
+        Assert.AreEqual(2, multiReport.FindingCount);
+
+        switch (ScaffoldCore.ParseArgs(["MyNewRule", "--band=2"])) {
+            case Ok<ScaffoldRequest> ok:
+                Assert.AreEqual("MyNewRule", ok.Value.Name);
+                Assert.AreEqual(2, ok.Value.Band);
+                break;
+            case Error<string> err:
+                Assert.Fail(err.Reason);
+                break;
+        }
+
+        switch (ScaffoldCore.ParseArgs(["MyNewRule", "--bogus"])) {
+            case Ok<ScaffoldRequest>:
+                Assert.Fail("Unknown flag must fail.");
+                break;
+            case Error<string>:
+                break;
+        }
+
+        var firstResult = ScaffoldCore.Build(ScaffoldCore.Marker, new("FirstRule", 9)) switch {
+            Ok<ScaffoldResult> ok => ok.Value,
+            Error<string> err => throw new InvalidOperationException(err.Reason),
+        };
+        Assert.AreEqual("WD9001", firstResult.Id);
+
+        var secondResult = ScaffoldCore.Build(firstResult.UpdatedCatalog, new("SecondRule", 9)) switch {
+            Ok<ScaffoldResult> ok => ok.Value,
+            Error<string> err => throw new InvalidOperationException(err.Reason),
+        };
+        Assert.AreEqual("WD9002", secondResult.Id);
     }
 }

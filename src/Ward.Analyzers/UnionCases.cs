@@ -11,12 +11,14 @@ internal sealed class UnionCases {
     private readonly Compilation _compilation;
     private readonly INamedTypeSymbol _type;
     private readonly ImmutableArray<ITypeSymbol> _named;
+    private readonly bool _canBeEmpty;
 
     private UnionCases(Compilation compilation, INamedTypeSymbol type, ImmutableArray<ITypeSymbol> leaves,
-        ImmutableArray<ITypeSymbol> named, bool isReadFromValue) {
+        ImmutableArray<ITypeSymbol> named, bool canBeEmpty, bool isReadFromValue) {
         _compilation = compilation;
         _type = type;
         _named = named;
+        _canBeEmpty = canBeEmpty;
         Leaves = leaves;
         IsReadFromValue = isReadFromValue;
     }
@@ -26,11 +28,21 @@ internal sealed class UnionCases {
 
     public string Name => _type.Name;
 
-    /// <summary>True for a `union`, which is a struct and holds no case, only null, when nobody gave it one.</summary>
-    public bool CanBeEmpty => _type.IsUnion;
+    public bool IsValueType => _type.IsValueType;
+
+    /// <summary>True for a union that can hold no case (a `union` declaration, or a custom `[Union]` with `HasValue` or nullable `Value`).</summary>
+    public bool CanBeEmpty => _canBeEmpty;
 
     /// <summary>True when the switch asks `pet.Value`, an object to the compiler, and not `pet`.</summary>
     public bool IsReadFromValue { get; }
+
+    // A struct with a [Union] attribute of its own can give its zero value a case; what `union` declares cannot.
+    public static bool IsDeclaredAsUnion(INamedTypeSymbol union, CancellationToken cancellationToken) =>
+        union.DeclaringSyntaxReferences.IsEmpty
+            ? union.GetMembers("Value").OfType<IPropertySymbol>().Any(static value =>
+                value.GetMethod is { } getter && getter.GetAttributes().Any(static attribute =>
+                    attribute.AttributeClass?.Name == "CompilerGeneratedAttribute"))
+            : union.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax(cancellationToken) is UnionDeclarationSyntax);
 
     /// <summary>The cases a switched value can be, or null when it is no union.</summary>
     public static UnionCases? Of(IOperation value, Compilation compilation, CancellationToken cancellationToken) {
@@ -45,7 +57,24 @@ internal sealed class UnionCases {
         }
 
         var (leaves, all) = CollectCases(direct, cancellationToken);
-        return new UnionCases(compilation, named, leaves, all, holder is not null);
+        var canBeEmpty = ComputeCanBeEmpty(named, cancellationToken);
+        return new UnionCases(compilation, named, leaves, all, canBeEmpty, holder is not null);
+    }
+
+    private static bool ComputeCanBeEmpty(INamedTypeSymbol type, CancellationToken cancellationToken) {
+        if (!type.IsUnion) {
+            return false;
+        }
+
+        if (IsDeclaredAsUnion(type, cancellationToken)) {
+            return true;
+        }
+
+        if (type.GetMembers("HasValue").OfType<IPropertySymbol>().Any(static p => p.Type.SpecialType == SpecialType.System_Boolean)) {
+            return true;
+        }
+
+        return type.GetMembers("Value").OfType<IPropertySymbol>().Any(static p => p.NullableAnnotation == NullableAnnotation.Annotated);
     }
 
     private static ImmutableArray<ITypeSymbol>? DirectCases(INamedTypeSymbol type, CancellationToken cancellationToken) {
@@ -180,7 +209,7 @@ internal sealed class UnionCases {
                 }
                 return tested.SpecialType is SpecialType.System_Object
                        || IsUnionItself(tested)
-                       || Leaves.Length > 1 && Leaves.All(leaf => Converts(leaf, tested))
+                       || Leaves.Length > 0 && Leaves.All(leaf => Converts(leaf, tested))
                     ? Takes.Always
                     : Takes.Never;
         }

@@ -46,10 +46,12 @@ public sealed class WD7001CatchAllOverUnionAnalyzer : WardAnalyzer {
                     .Where(other => other.Guard is null && other != clause).Select(static other => other.Pattern),
             ];
             var pattern = (clause as IPatternCaseClauseOperation)?.Pattern;
-            // Null counts in every statement: without a label for it, the compiler sees a way past the switch.
+            // Reference types and unions that can be empty need `null` in statements so the compiler sees no path past the switch;
+            // non-nullable custom [Union] structs (like Fprog.Option<T>) cannot be null.
+            var nullCounts = union.CanBeEmpty || !union.IsValueType || MayBeNull(statement.Value);
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7001,
                 pattern?.Syntax.GetLocation() ?? ((DefaultSwitchLabelSyntax)clause.Syntax).Keyword.GetLocation(),
-                union.Name, Advice(union, statement.Value, pattern, others, nullCounts: true)));
+                union.Name, Advice(union, statement.Value, pattern, others, nullCounts)));
         }
     }
 
@@ -75,7 +77,12 @@ public sealed class WD7001CatchAllOverUnionAnalyzer : WardAnalyzer {
 
         var cases = string.Join(" or ", whole);
         if (cases.Length > 0 && catchAll?.Syntax.DescendantNodesAndSelf().OfType<SingleVariableDesignationSyntax>().Any() is true) {
-            cases = $"{(whole.Count > 1 ? $"({cases})" : cases)} and {SyntaxFacts.OneLine(catchAll.Syntax)}"; // The arm uses the variable.
+            var rhs = SyntaxFacts.OneLine(catchAll.Syntax);
+            if (catchAll is IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or }) {
+                rhs = $"({rhs})";
+            }
+
+            cases = $"{(whole.Count > 1 ? $"({cases})" : cases)} and {rhs}"; // The arm uses the variable.
         }
 
         var rest = partly.Count > 0 ? $"what the other arms leave of {string.Join(" and ", partly)}" : "";

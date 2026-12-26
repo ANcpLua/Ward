@@ -103,16 +103,17 @@ internal static class Program {
             return 2;
         }
 
-        var lines = ImmutableArray.CreateBuilder<string>();
+        ImmutableArray<string> allLines;
         if (args.Length > 0) {
-            lines.AddRange(string.Join(' ', args).Split('\n'));
+            allLines = BuildAnalysis.SplitArgumentLines([.. args]);
         } else {
+            var lines = ImmutableArray.CreateBuilder<string>();
             while (Console.In.ReadLine() is { } line) {
                 lines.Add(line);
             }
-        }
 
-        var allLines = lines.ToImmutable();
+            allLines = lines.ToImmutable();
+        }
         var projectIsTest = TestProjects.ProbeAll(BuildAnalysis.ExtractProjectPaths(allLines));
         var report = BuildAnalysis.RenderWhyReport(allLines, Environment.CurrentDirectory, skipTests, rebuilt: false, projectIsTest);
         Console.Out.Write(report.Output);

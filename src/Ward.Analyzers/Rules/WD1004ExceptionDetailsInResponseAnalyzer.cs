@@ -42,8 +42,17 @@ public sealed class WD1004ExceptionDetailsInResponseAnalyzer : WardAnalyzer {
         var previous = node;
         for (var current = node.Parent; current is not null; previous = current, current = current.Parent) {
             switch (current) {
-                case StatementSyntax or MemberDeclarationSyntax:
+                case StatementSyntax or MemberDeclarationSyntax or IsPatternExpressionSyntax:
                     return false;
+                case ConditionalExpressionSyntax conditional when conditional.Condition == previous:
+                    return false;
+                case BinaryExpressionSyntax binary:
+                    if (!binary.IsKind(SyntaxKind.AddExpression) ||
+                        model.GetTypeInfo(binary, cancellationToken).Type?.SpecialType != SpecialType.System_String) {
+                        return false;
+                    }
+
+                    break;
                 case MemberAccessExpressionSyntax member when member.Expression == previous && member.Parent is not InvocationExpressionSyntax:
                     if (model.GetTypeInfo(member, cancellationToken).Type?.SpecialType != SpecialType.System_String) {
                         return false;
