@@ -8,13 +8,23 @@ public sealed class WD1002ExceptionWithoutMessageAnalyzer : WardAnalyzer {
     protected override void Register(AnalysisContext context) =>
         context.RegisterOperationAction(Analyze, OperationKind.Throw);
 
-    private static void Analyze(OperationAnalysisContext context) {
-        var thrown = ((IThrowOperation)context.Operation).Exception;
-        while (thrown is IConversionOperation conversion) {
-            thrown = conversion.Operand;
+    private static void Analyze(OperationAnalysisContext context) =>
+        AnalyzeThrown(((IThrowOperation)context.Operation).Exception, context);
+
+    private static void AnalyzeThrown(IOperation? thrown, OperationAnalysisContext context) {
+        thrown = SyntaxFacts.UnwrapOperation(thrown);
+        switch (thrown) {
+            case IConditionalOperation conditional:
+                AnalyzeThrown(conditional.WhenTrue, context);
+                AnalyzeThrown(conditional.WhenFalse, context);
+                return;
+            case ICoalesceOperation coalesce:
+                AnalyzeThrown(coalesce.Value, context);
+                AnalyzeThrown(coalesce.WhenNull, context);
+                return;
         }
 
-        if (thrown is not IObjectCreationOperation { Initializer: null, Type: INamedTypeSymbol type } creation ||
+        if (thrown is not IObjectCreationOperation { Type: INamedTypeSymbol type } creation ||
             !creation.Arguments.All(static argument => argument.ArgumentKind == ArgumentKind.DefaultValue)) {
             return;
         }
@@ -51,10 +61,21 @@ public sealed class WD1002ExceptionWithoutMessageAnalyzer : WardAnalyzer {
 
     private static bool HasMessageConstructor(INamedTypeSymbol type) {
         foreach (var constructor in type.InstanceConstructors) {
-            if (constructor.DeclaredAccessibility == Accessibility.Public &&
-                constructor.Parameters.Length >= 1 &&
-                constructor.Parameters[0].Type.SpecialType == SpecialType.System_String &&
-                constructor.Parameters.Skip(1).All(static p => p.IsOptional)) {
+            if (constructor.DeclaredAccessibility != Accessibility.Public ||
+                constructor.Parameters.Length < 1 ||
+                constructor.Parameters[0].Type.SpecialType != SpecialType.System_String) {
+                continue;
+            }
+
+            var restOptional = true;
+            for (var i = 1; i < constructor.Parameters.Length; i++) {
+                if (!constructor.Parameters[i].IsOptional) {
+                    restOptional = false;
+                    break;
+                }
+            }
+
+            if (restOptional) {
                 return true;
             }
         }

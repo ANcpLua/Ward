@@ -37,7 +37,7 @@ public sealed class WD4001CoverageExclusionWithoutJustificationAnalyzer : WardAn
 
     private static bool HasJustification(AttributeData attribute) {
         foreach (var argument in attribute.NamedArguments) {
-            if (argument.Key == "Justification" && argument.Value.Value is string text && !string.IsNullOrWhiteSpace(text)) {
+            if (argument.Key == "Justification" && argument.Value.Value is string text && !string.IsNullOrWhiteSpace(text) && text != "<Pending>") {
                 return true;
             }
         }
@@ -50,7 +50,7 @@ public sealed class WD4001CoverageExclusionWithoutJustificationAnalyzer : WardAn
             foreach (var node in reference.GetSyntax(cancellationToken).DescendantNodes()) {
                 if (node.Kind() is SyntaxKind.IfStatement or SyntaxKind.SwitchStatement or SyntaxKind.SwitchExpression or SyntaxKind.ForStatement or
                     SyntaxKind.ForEachStatement or SyntaxKind.ForEachVariableStatement or SyntaxKind.WhileStatement or SyntaxKind.DoStatement or
-                    SyntaxKind.CatchClause or SyntaxKind.ConditionalExpression or SyntaxKind.CoalesceExpression) {
+                    SyntaxKind.CatchClause or SyntaxKind.ConditionalExpression or SyntaxKind.CoalesceExpression or SyntaxKind.CoalesceAssignmentExpression) {
                     return true;
                 }
             }

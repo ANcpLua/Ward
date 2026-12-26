@@ -13,9 +13,57 @@ internal static class SyntaxFacts {
         return text.Length <= MaxQuotedLength ? text : text.Substring(0, MaxQuotedLength - 1) + "…";
     }
 
-    /// <summary>The code of a node without its line breaks, uncut, for advice that is written back into the code.</summary>
-    public static string OneLine(SyntaxNode node) =>
-        string.Join(" ", node.ToString().Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Select(static line => line.Trim()));
+    private static readonly char[] s_lineBreaks = ['\r', '\n', '\u0085', '\u2028', '\u2029'];
+
+    /// <summary>The code of a node without its line breaks or line comments, uncut, for advice that is written back into the code.</summary>
+    public static string OneLine(SyntaxNode node) {
+        var raw = node.ToString();
+        if (raw.IndexOfAny(s_lineBreaks) < 0) {
+            return raw.Trim();
+        }
+
+        var nodeEnd = node.Span.End;
+        var builder = new System.Text.StringBuilder(raw.Length);
+        var pendingSpace = false;
+        foreach (var token in node.DescendantTokens()) {
+            if (builder.Length > 0) {
+                AppendTrivia(builder, token.LeadingTrivia, ref pendingSpace);
+            }
+
+            AppendText(builder, token.Text, ref pendingSpace);
+            if (token.Span.End < nodeEnd) {
+                AppendTrivia(builder, token.TrailingTrivia, ref pendingSpace);
+            }
+        }
+
+        return builder.ToString();
+
+        static void AppendTrivia(System.Text.StringBuilder sb, SyntaxTriviaList list, ref bool space) {
+            foreach (var trivia in list) {
+                if (trivia.Kind() is SyntaxKind.WhitespaceTrivia or SyntaxKind.EndOfLineTrivia or SyntaxKind.SingleLineCommentTrivia) {
+                    space = true;
+                } else if (trivia.IsKind(SyntaxKind.MultiLineCommentTrivia)) {
+                    AppendText(sb, trivia.ToString(), ref space);
+                }
+            }
+        }
+
+        static void AppendText(System.Text.StringBuilder sb, string text, ref bool space) {
+            for (var i = 0; i < text.Length; i++) {
+                var c = text[i];
+                if (c is '\r' or '\n' or '\u0085' or '\u2028' or '\u2029') {
+                    space = true;
+                } else {
+                    if (space && sb.Length > 0) {
+                        sb.Append(' ');
+                    }
+
+                    space = false;
+                    sb.Append(c);
+                }
+            }
+        }
+    }
 
     /// <summary>Whether the node runs inside an async method, async lambda or async local function.</summary>
     public static bool IsInAsyncCode(SyntaxNode node) {
@@ -43,6 +91,66 @@ internal static class SyntaxFacts {
         }
 
         return expression;
+    }
+
+    public static ExpressionSyntax UnwrapExpression(ExpressionSyntax expression) {
+        while (true) {
+            if (expression is ParenthesizedExpressionSyntax inner) {
+                expression = inner.Expression;
+            } else if (expression is PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression } suppressed) {
+                expression = suppressed.Operand;
+            } else {
+                return expression;
+            }
+        }
+    }
+
+    public static IOperation? UnwrapOperation(IOperation? operation) {
+        while (true) {
+            if (operation is IConversionOperation conversion) {
+                operation = conversion.Operand;
+            } else if (operation is IParenthesizedOperation parenthesized) {
+                operation = parenthesized.Operand;
+            } else {
+                return operation;
+            }
+        }
+    }
+
+    public static ConditionalAccessExpressionSyntax? EnclosingConditionalAccess(SyntaxNode memberBinding) {
+        var previous = memberBinding;
+        for (var current = memberBinding.Parent; current is not null; previous = current, current = current.Parent) {
+            if (current is ConditionalAccessExpressionSyntax conditional && conditional.WhenNotNull == previous) {
+                return conditional;
+            }
+
+            var continuesLeftSpine = current switch {
+                MemberAccessExpressionSyntax member => member.Expression == previous,
+                InvocationExpressionSyntax invocation => invocation.Expression == previous,
+                ElementAccessExpressionSyntax element => element.Expression == previous,
+                ConditionalAccessExpressionSyntax inner => inner.Expression == previous,
+                _ => false,
+            };
+            if (!continuesLeftSpine) {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    public static bool Contains(ImmutableArray<INamedTypeSymbol> symbols, ITypeSymbol? target) {
+        if (target is null) {
+            return false;
+        }
+
+        foreach (var candidate in symbols) {
+            if (SymbolEqualityComparer.Default.Equals(candidate, target)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public static bool CanAwaitAt(SyntaxNode node) => WhatForbidsAwaitAt(node) is null;
@@ -134,7 +242,13 @@ internal static class SyntaxFacts {
                 LocalFunctionStatementSyntax local => local.Identifier.Text,
                 ConstructorDeclarationSyntax constructor => constructor.Identifier.Text,
                 PropertyDeclarationSyntax property => property.Identifier.Text,
+                IndexerDeclarationSyntax => "this[]",
+                OperatorDeclarationSyntax op => $"operator {op.OperatorToken.Text}",
+                DestructorDeclarationSyntax destructor => destructor.Identifier.Text.Length > 0 ? $"~{destructor.Identifier.Text}" : "?",
+                EventDeclarationSyntax @event => @event.Identifier.Text,
                 AccessorDeclarationSyntax { Parent.Parent: PropertyDeclarationSyntax owner } => owner.Identifier.Text,
+                AccessorDeclarationSyntax { Parent.Parent: IndexerDeclarationSyntax } => "this[]",
+                AccessorDeclarationSyntax { Parent.Parent: EventDeclarationSyntax owner } => owner.Identifier.Text,
                 GlobalStatementSyntax => "top-level statements",
                 _ => null,
             };

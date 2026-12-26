@@ -6,25 +6,48 @@ public sealed class WD1004ExceptionDetailsInResponseAnalyzer : WardAnalyzer {
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Descriptors.WD1004];
 
     protected override void Register(AnalysisContext context) =>
-        context.RegisterSyntaxNodeAction(Analyze, SyntaxKind.SimpleMemberAccessExpression);
+        context.RegisterCompilationStartAction(static start => {
+            var results = start.Compilation.GetTypeByMetadataName("Microsoft.AspNetCore.Http.Results");
+            var typedResults = start.Compilation.GetTypeByMetadataName("Microsoft.AspNetCore.Http.TypedResults");
+            if (results is null && typedResults is null) {
+                return;
+            }
 
-    private static void Analyze(SyntaxNodeAnalysisContext context) {
-        var access = (MemberAccessExpressionSyntax)context.Node;
-        var name = access.Name.Identifier.Text;
-        var isToString = name == "ToString";
-        if (name is not ("Message" or "StackTrace" or "ToString") ||
-            (isToString && access.Parent is not InvocationExpressionSyntax) ||
-            !IsCatchVariable(access.Expression, context.SemanticModel, context.CancellationToken) ||
-            !IsArgumentOfResponseFactory(access, context.SemanticModel, context.CancellationToken)) {
+            start.RegisterSyntaxNodeAction(
+                ctx => Analyze(ctx, results, typedResults),
+                SyntaxKind.SimpleMemberAccessExpression,
+                SyntaxKind.MemberBindingExpression);
+        });
+
+    private static void Analyze(SyntaxNodeAnalysisContext context, INamedTypeSymbol? results, INamedTypeSymbol? typedResults) {
+        var (target, startNode, location, shown) = context.Node switch {
+            MemberAccessExpressionSyntax { Name.Identifier.Text: var n and ("Message" or "StackTrace" or "ToString") } access
+                when n != "ToString" || access.Parent is InvocationExpressionSyntax => (
+                access.Expression,
+                (SyntaxNode)access,
+                access.GetLocation(),
+                n == "ToString" ? $"{SyntaxFacts.Quote(access.Expression)}.ToString()" : SyntaxFacts.Quote(access)),
+            MemberBindingExpressionSyntax { Name.Identifier.Text: var n and ("Message" or "StackTrace" or "ToString") } binding
+                when (n != "ToString" || binding.Parent is InvocationExpressionSyntax) &&
+                     SyntaxFacts.EnclosingConditionalAccess(binding) is { } cond => (
+                cond.Expression,
+                (SyntaxNode)(n == "ToString" ? binding.Parent! : binding),
+                binding.GetLocation(),
+                n == "ToString" ? $"{SyntaxFacts.Quote(cond.Expression)}?.ToString()" : $"{SyntaxFacts.Quote(cond.Expression)}?.{n}"),
+            _ => default,
+        };
+
+        if (target is null ||
+            !IsCatchVariable(target, context.SemanticModel, context.CancellationToken) ||
+            !IsArgumentOfResponseFactory(startNode, results, typedResults, context.SemanticModel, context.CancellationToken)) {
             return;
         }
 
-        var shown = isToString ? $"{SyntaxFacts.Quote(access.Expression)}.ToString()" : SyntaxFacts.Quote(access);
-        context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD1004, access.GetLocation(), shown));
+        context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD1004, location, shown));
     }
 
     private static bool IsCatchVariable(ExpressionSyntax expression, SemanticModel model, CancellationToken cancellationToken) {
-        var target = SyntaxFacts.WithoutParentheses(expression);
+        var target = SyntaxFacts.UnwrapExpression(expression);
         if (target is not IdentifierNameSyntax || model.GetSymbolInfo(target, cancellationToken).Symbol is not ILocalSymbol local) {
             return false;
         }
@@ -38,7 +61,12 @@ public sealed class WD1004ExceptionDetailsInResponseAnalyzer : WardAnalyzer {
         return false;
     }
 
-    private static bool IsArgumentOfResponseFactory(SyntaxNode node, SemanticModel model, CancellationToken cancellationToken) {
+    private static bool IsArgumentOfResponseFactory(
+        SyntaxNode node,
+        INamedTypeSymbol? results,
+        INamedTypeSymbol? typedResults,
+        SemanticModel model,
+        CancellationToken cancellationToken) {
         var previous = node;
         for (var current = node.Parent; current is not null; previous = current, current = current.Parent) {
             switch (current) {
@@ -46,15 +74,21 @@ public sealed class WD1004ExceptionDetailsInResponseAnalyzer : WardAnalyzer {
                     return false;
                 case ConditionalExpressionSyntax conditional when conditional.Condition == previous:
                     return false;
+                case SwitchExpressionSyntax sw when sw.GoverningExpression == previous:
+                    return false;
                 case BinaryExpressionSyntax binary:
-                    if (!binary.IsKind(SyntaxKind.AddExpression) ||
-                        model.GetTypeInfo(binary, cancellationToken).Type?.SpecialType != SpecialType.System_String) {
+                    if (!binary.IsKind(SyntaxKind.AddExpression) && !binary.IsKind(SyntaxKind.CoalesceExpression)) {
+                        return false;
+                    }
+
+                    if (model.GetTypeInfo(binary, cancellationToken).Type?.SpecialType != SpecialType.System_String) {
                         return false;
                     }
 
                     break;
                 case MemberAccessExpressionSyntax member when member.Expression == previous && member.Parent is not InvocationExpressionSyntax:
-                    if (model.GetTypeInfo(member, cancellationToken).Type?.SpecialType != SpecialType.System_String) {
+                    if (model.GetTypeInfo(member.Expression, cancellationToken).Type?.SpecialType != SpecialType.System_String ||
+                        model.GetTypeInfo(member, cancellationToken).Type?.SpecialType != SpecialType.System_String) {
                         return false;
                     }
 
@@ -78,7 +112,7 @@ public sealed class WD1004ExceptionDetailsInResponseAnalyzer : WardAnalyzer {
                         return false;
                     }
 
-                    if (IsResponseFactory(method)) {
+                    if (IsResponseFactory(method, results, typedResults)) {
                         return true;
                     }
 
@@ -93,20 +127,10 @@ public sealed class WD1004ExceptionDetailsInResponseAnalyzer : WardAnalyzer {
         return false;
     }
 
-    private static bool IsResponseFactory(IMethodSymbol method) =>
-        method is {
-            Name: "BadRequest" or "Problem" or "StatusCode" or "Json",
-            ContainingType: {
-                Name: "Results" or "TypedResults",
-                ContainingNamespace: {
-                    Name: "Http",
-                    ContainingNamespace: {
-                        Name: "AspNetCore",
-                        ContainingNamespace: { Name: "Microsoft", ContainingNamespace.IsGlobalNamespace: true },
-                    },
-                },
-            },
-        };
+    private static bool IsResponseFactory(IMethodSymbol method, INamedTypeSymbol? results, INamedTypeSymbol? typedResults) =>
+        method.Name is "BadRequest" or "Problem" or "StatusCode" or "Json" &&
+        ((results is not null && SymbolEqualityComparer.Default.Equals(method.ContainingType, results)) ||
+         (typedResults is not null && SymbolEqualityComparer.Default.Equals(method.ContainingType, typedResults)));
 
     // Only walk through calls that forward string text (string.Concat/Format/Join and string-returning
     // methods on System.String). Custom helpers (e.g. hashing) or non-string projections stay quiet.

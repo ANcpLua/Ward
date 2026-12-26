@@ -7,14 +7,17 @@ namespace Ward.Rules;
 public sealed class WD2001AsyncVoidAnalyzer : WardAnalyzer {
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Descriptors.WD2001];
 
-    protected override void Register(AnalysisContext context) {
-        context.RegisterSyntaxNodeAction(Analyze, SyntaxKind.MethodDeclaration);
-        context.RegisterOperationAction(AnalyzeLambda, OperationKind.AnonymousFunction);
-    }
+    protected override void Register(AnalysisContext context) =>
+        context.RegisterCompilationStartAction(static start => {
+            var eventArgs = start.Compilation.GetTypeByMetadataName("System.EventArgs");
+            var taskType = start.Compilation.GetTypeByMetadataName("System.Threading.Tasks.Task");
+            start.RegisterSyntaxNodeAction(ctx => Analyze(ctx, eventArgs, taskType), SyntaxKind.MethodDeclaration);
+            start.RegisterOperationAction(ctx => AnalyzeLambda(ctx, eventArgs), OperationKind.AnonymousFunction);
+        });
 
-    private static void AnalyzeLambda(OperationAnalysisContext context) {
+    private static void AnalyzeLambda(OperationAnalysisContext context, INamedTypeSymbol? eventArgs) {
         var lambda = (IAnonymousFunctionOperation)context.Operation;
-        if (!lambda.Symbol.IsAsync || !lambda.Symbol.ReturnsVoid || AsyncVoid.IsEventHandler(lambda.Symbol, context.Compilation) ||
+        if (!lambda.Symbol.IsAsync || !lambda.Symbol.ReturnsVoid || AsyncVoid.IsEventHandler(lambda.Symbol, eventArgs) ||
             lambda.Syntax is not AnonymousFunctionExpressionSyntax syntax) {
             return;
         }
@@ -25,10 +28,10 @@ public sealed class WD2001AsyncVoidAnalyzer : WardAnalyzer {
         context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD2001, syntax.AsyncKeyword.GetLocation(), target));
     }
 
-    private static void Analyze(SyntaxNodeAnalysisContext context) {
+    private static void Analyze(SyntaxNodeAnalysisContext context, INamedTypeSymbol? eventArgs, INamedTypeSymbol? taskType) {
         var method = (MethodDeclarationSyntax)context.Node;
         // A method without a name yet is one being typed.
-        if (!method.Identifier.IsMissing && AsyncVoid.Classify(method, context.SemanticModel, context.CancellationToken) is { RequiredBy: null } found) {
+        if (!method.Identifier.IsMissing && AsyncVoid.Classify(method, context.SemanticModel, eventArgs, taskType, context.CancellationToken) is { RequiredBy: null } found) {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD2001, method.Identifier.GetLocation(), $"'{found.Symbol.Name}'"));
         }
     }
