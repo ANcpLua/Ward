@@ -18,7 +18,6 @@ internal static class SqlHoles {
             MemberAccessExpressionSyntax { Name.Identifier.Text: "CommandText" } member => (SyntaxNode)member,
             IdentifierNameSyntax { Identifier.Text: "CommandText" } name => name,
             MemberBindingExpressionSyntax { Name.Identifier.Text: "CommandText" } binding => binding,
-            ConditionalAccessExpressionSyntax { WhenNotNull: MemberBindingExpressionSyntax { Name.Identifier.Text: "CommandText" } binding } => binding,
             _ => null,
         };
         if (target is null ||

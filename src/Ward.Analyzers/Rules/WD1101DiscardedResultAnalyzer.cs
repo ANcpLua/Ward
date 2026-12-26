@@ -62,7 +62,21 @@ public sealed class WD1101DiscardedResultAnalyzer : WardAnalyzer {
             receiver = conversion.Operand;
         }
 
-        return receiver?.Type is { } receiverType && SymbolEqualityComparer.Default.Equals(receiverType.OriginalDefinition, type.OriginalDefinition);
+        if (receiver?.Type is not INamedTypeSymbol receiverType) {
+            return false;
+        }
+
+        if (SymbolEqualityComparer.Default.Equals(receiverType.OriginalDefinition, type.OriginalDefinition)) {
+            return true;
+        }
+
+        return receiverType is {
+                   TypeArguments.Length: 1,
+                   Name: "Task" or "ValueTask",
+                   ContainingNamespace: { Name: "Tasks", ContainingNamespace: { Name: "Threading", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } },
+               } &&
+               receiverType.TypeArguments[0] is INamedTypeSymbol inner &&
+               SymbolEqualityComparer.Default.Equals(inner.OriginalDefinition, type.OriginalDefinition);
     }
 
     private static bool IsResult(INamedTypeSymbol type) {

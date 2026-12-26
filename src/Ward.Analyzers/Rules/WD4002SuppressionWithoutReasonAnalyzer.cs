@@ -122,7 +122,8 @@ public sealed class WD4002SuppressionWithoutReasonAnalyzer : WardAnalyzer {
                     if (value is { HasValue: true, Value: string text } && !string.IsNullOrWhiteSpace(text) && text != "<Pending>") {
                         return;
                     }
-                } else if (argument.NameEquals is null && argument.NameColon is null && positional++ == 1 &&
+                } else if (((argument.NameEquals is null && argument.NameColon is null && positional++ == 1) ||
+                            argument.NameColon is { Name.Identifier.Text: "checkId" }) &&
                            context.SemanticModel.GetConstantValue(argument.Expression, context.CancellationToken) is { HasValue: true, Value: string id }) {
                     var colon = id.IndexOf(':');
                     checkId = colon > 0 ? id.Substring(0, colon) : id;

@@ -652,5 +652,140 @@ public sealed class AuditRegressionTests(TestContext testContext) {
             Error<string> err => throw new InvalidOperationException(err.Reason),
         };
         Assert.AreEqual("WD9002", secondResult.Id);
+
+        Assert.IsFalse(Catalog.Find("").IsSome);
+        Assert.IsFalse(Catalog.Find("   ").IsSome);
+        Assert.IsFalse(Catalog.FindDropped("").IsSome);
+        var emptyExplain = Text.ExplainAll([""]);
+        Assert.AreEqual(2, emptyExplain.ExitCode);
+        var colonExplain = Text.ExplainAll([":"]);
+        Assert.AreEqual(2, colonExplain.ExitCode);
+    }
+
+    [TestMethod]
+    public async Task Phase2_QuietBugAuditRegressions() {
+        const string source = """
+            using System;
+            using System.Diagnostics.CodeAnalysis;
+            using System.IO;
+            using System.Threading;
+            using System.Threading.Tasks;
+
+            public sealed class ErrorOr<T> {
+                public bool IsError => false;
+                public Task<ErrorOr<T>> ThenAsync(Func<T, Task<ErrorOr<T>>> next) => Task.FromResult(this);
+            }
+
+            public static class ErrorOrExtensions {
+                public static Task<ErrorOr<T>> ElseDoAsync<T>(this Task<ErrorOr<T>> task, Action<string> log) => task;
+            }
+
+            public sealed class RunnerHost {
+                public static void RunNum(Action<long> a) => a(1);
+                public static Task RunNum(Func<int, Task> f) => Task.CompletedTask;
+
+                public static void RunExtra(Action a) => a();
+                public static Task RunExtra(Func<Task> f, CancellationToken ct) => Task.CompletedTask;
+            }
+
+            public static class RunnerHostExtensions {
+                public static void RunExt(this RunnerHost r, Action a) => a();
+                public static Task RunExt(this RunnerHost r, Func<Task> f) => Task.CompletedTask;
+            }
+
+            public sealed record Cat(string Name);
+            public sealed record Dog(string Name);
+            public union Pet(Cat, Dog);
+            public union IntReading(double, int?);
+
+            public sealed class Phase2Host {
+                public void Wire(RunnerHost host) {
+                    RunnerHost.RunNum(OnLong);
+                    RunnerHost.RunExtra(OnExtra);
+                    host.RunExt(OnExt);
+                    RunnerHost.RunExtra(OnRethrow);
+                    RunnerHost.RunExtra(OnFinallyThrow);
+                    RunnerHost.RunExtra(OnCleanCatch);
+                }
+
+                private async void OnLong(long x) => await Task.Yield();
+                private async void OnExtra() => await Task.Yield();
+                private async void OnExt() => await Task.Yield();
+
+                private async void OnRethrow() {
+                    try { await Task.Yield(); }
+                    catch (IOException) { throw; }
+                    catch (Exception) { }
+                }
+
+                private async void OnFinallyThrow() {
+                    try { await Task.Yield(); }
+                    catch (Exception) { }
+                    finally { throw new InvalidOperationException("boom"); }
+                }
+
+                private async void OnCleanCatch() {
+                    try { await Task.Yield(); }
+                    catch (IOException) { }
+                    catch (Exception) { }
+                }
+
+                public async void OnGenericEvent<T>(object sender, T e) where T : EventArgs => await Task.Yield();
+
+                public static IntReading EmptyNullableValueCase() => default;
+
+                public static bool BadOutSwitch(out Pet result) {
+                    result = default(Pet) switch {
+                        Cat c => c,
+                        Dog d => d,
+                    };
+                    return true;
+                }
+
+                public static int PetNullableWithLaterNull(Pet? pet) => pet switch {
+                    Cat => 1,
+                    Dog => 2,
+                    { } => 3,
+                    null => 4,
+                };
+
+                public static async Task AsyncTapChaining(ErrorOr<int> r) {
+                    await r.ThenAsync(x => Task.FromResult(r)).ElseDoAsync(_ => { });
+                    await r.ThenAsync(x => Task.FromResult(r));
+                }
+
+                [SuppressMessage(category: "Design", checkId: "CA1000:DoNotDeclareStaticMembersOnGenericTypes")]
+                public static void NamedSuppressMessage() { }
+            }
+            """;
+
+        var findings = await Compiler.FindingsAsync(source, testContext.CancellationToken);
+
+        var wd2001 = findings.Only("WD2001").Select(static d => d.GetMessage(CultureInfo.InvariantCulture)).ToArray();
+        Assert.HasCount(1, wd2001, string.Join('\n', wd2001));
+        Assert.Contains("OnExt", wd2001[0]);
+
+        var wd2005 = findings.Only("WD2005").Select(static d => d.GetMessage(CultureInfo.InvariantCulture)).ToArray();
+        Assert.HasCount(4, wd2005, string.Join('\n', wd2005));
+        Assert.IsTrue(wd2005.Any(static m => m.Contains("OnLong")));
+        Assert.IsTrue(wd2005.Any(static m => m.Contains("OnExtra")));
+        Assert.IsTrue(wd2005.Any(static m => m.Contains("OnRethrow")));
+        Assert.IsTrue(wd2005.Any(static m => m.Contains("OnFinallyThrow")));
+        Assert.IsFalse(wd2005.Any(static m => m.Contains("OnCleanCatch") || m.Contains("OnGenericEvent")));
+
+        var wd7003 = Assert.ContainsSingle(findings.Only("WD7003"));
+        Assert.Contains("Pet", wd7003.GetMessage(CultureInfo.InvariantCulture));
+        Assert.DoesNotContain("IntReading", wd7003.GetMessage(CultureInfo.InvariantCulture));
+
+        var wd7001 = Assert.ContainsSingle(findings.Only("WD7001"));
+        Assert.Contains("delete it", wd7001.GetMessage(CultureInfo.InvariantCulture));
+        Assert.DoesNotContain("stands for: null", wd7001.GetMessage(CultureInfo.InvariantCulture));
+
+        var wd1101 = Assert.ContainsSingle(findings.Only("WD1101"));
+        Assert.Contains("ThenAsync", wd1101.GetMessage(CultureInfo.InvariantCulture));
+        Assert.DoesNotContain("ElseDoAsync", wd1101.GetMessage(CultureInfo.InvariantCulture));
+
+        var wd4002 = Assert.ContainsSingle(findings.Only("WD4002"));
+        Assert.Contains("CA1000", wd4002.GetMessage(CultureInfo.InvariantCulture));
     }
 }

@@ -29,17 +29,29 @@ public sealed class WD7003EmptyUnionAnalyzer : WardAnalyzer {
         context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7003, value.Syntax.GetLocation(), UnionCases.Spell(union, value)));
     }
 
-    // `union Reading(double, string?)`: null is one of its cases, and the compiler asks each switch for it.
+    // `union Reading(double, string?)` or `union Reading(double, int?)`: null is one of its cases, and the compiler asks each switch for it.
     private static bool HasNullCase(INamedTypeSymbol union) => union.InstanceConstructors.Any(static constructor =>
-        constructor.Parameters.Length == 1 && constructor.Parameters[0].NullableAnnotation is NullableAnnotation.Annotated);
+        constructor.Parameters.Length == 1 &&
+        (constructor.Parameters[0].NullableAnnotation is NullableAnnotation.Annotated ||
+         constructor.Parameters[0].Type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T));
 
     // `value = default; return false;` in a Try method: the caller is told not to read it.
     private static bool IsUnusedOutput(IOperation value) {
-        var parent = value.Parent;
-        while (parent is IConversionOperation or IConditionalOperation or ISwitchExpressionArmOperation or ISwitchExpressionOperation) {
-            parent = parent.Parent;
+        var current = value;
+        while (current.Parent is { } parent) {
+            if (parent is IConversionOperation or ISwitchExpressionArmOperation) {
+                current = parent;
+            } else if (parent is IConditionalOperation conditional && (conditional.WhenTrue == current || conditional.WhenFalse == current)) {
+                current = parent;
+            } else if (parent is ISwitchExpressionOperation switchExpr && switchExpr.Value != current) {
+                current = parent;
+            } else {
+                break;
+            }
         }
 
-        return parent is ISimpleAssignmentOperation { Target: IParameterReferenceOperation { Parameter.RefKind: RefKind.Out } };
+        return current.Parent is ISimpleAssignmentOperation assignment &&
+               assignment.Value == current &&
+               assignment.Target is IParameterReferenceOperation { Parameter.RefKind: RefKind.Out };
     }
 }

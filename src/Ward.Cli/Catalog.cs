@@ -580,9 +580,13 @@ internal static class Catalog {
     }
 
     public static Option<Rule> Find(string id) {
+        if (string.IsNullOrWhiteSpace(id)) {
+            return new None();
+        }
+
         foreach (var rule in Rules) {
             if (string.Equals(rule.Id, id, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(rule.OldId, id, StringComparison.OrdinalIgnoreCase)) {
+                (rule.OldId.Length > 0 && string.Equals(rule.OldId, id, StringComparison.OrdinalIgnoreCase))) {
                 return new Some<Rule>(rule);
             }
         }
@@ -591,6 +595,10 @@ internal static class Catalog {
     }
 
     public static Option<Dropped> FindDropped(string id) {
+        if (string.IsNullOrWhiteSpace(id)) {
+            return new None();
+        }
+
         foreach (var dropped in Dropped) {
             foreach (var old in dropped.OldIds) {
                 if (string.Equals(old, id, StringComparison.OrdinalIgnoreCase)) {

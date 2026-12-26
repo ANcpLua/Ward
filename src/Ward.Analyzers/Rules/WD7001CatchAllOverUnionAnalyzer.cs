@@ -20,11 +20,14 @@ public sealed class WD7001CatchAllOverUnionAnalyzer : WardAnalyzer {
             return;
         }
 
+        var unguarded = expression.Arms.Where(static arm => arm.Guard is null).ToList();
         var before = new List<IPatternOperation>();
         // A guarded arm leaves the compiler asking for one that takes the rest.
-        foreach (var arm in expression.Arms.Where(static arm => arm.Guard is null)) {
+        for (var i = 0; i < unguarded.Count; i++) {
+            var arm = unguarded[i];
             if (union.TakesNewCase(arm.Pattern) is Takes.Always) {
-                var nullCounts = union.CanBeEmpty || MayBeNull(expression.Value);
+                var laterTakesNull = unguarded.Skip(i + 1).Any(later => union.TakesNull(later.Pattern) is Takes.Always);
+                var nullCounts = (union.CanBeEmpty || MayBeNull(expression.Value)) && !laterTakesNull;
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7001, arm.Pattern.Syntax.GetLocation(),
                     union.Name, Advice(union, expression.Value, arm.Pattern, before, nullCounts)));
                 return; // A new case never gets past this arm.

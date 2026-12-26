@@ -23,7 +23,9 @@ internal static class AsyncVoid {
         method.Parameters.Length == 2 &&
         method.Parameters[0].Type.SpecialType == SpecialType.System_Object &&
         compilation.GetTypeByMetadataName("System.EventArgs") is { } eventArgs &&
-        SyntaxFacts.InheritsFrom(method.Parameters[1].Type, eventArgs);
+        (SyntaxFacts.InheritsFrom(method.Parameters[1].Type, eventArgs) ||
+         (method.Parameters[1].Type is ITypeParameterSymbol typeParam &&
+          typeParam.ConstraintTypes.Any(constraint => SyntaxFacts.InheritsFrom(constraint, eventArgs))));
 
     // CS0508, CS0738, CS9334 with `Task`; for a partial method the two declarations no longer match.
     private static string? RequiredBySignature(IMethodSymbol method) {
@@ -88,28 +90,59 @@ internal static class AsyncVoid {
     private static bool OverloadTakesValueDelegate(IOperation? argument, INamedTypeSymbol originalDelegate, Compilation compilation) {
         if (argument is not IArgumentOperation { Parameter: { } parameter } ||
             argument.Parent switch {
-                IInvocationOperation invocation => invocation.TargetMethod,
-                IObjectCreationOperation creation => creation.Constructor,
-                _ => null,
-            } is not { } called ||
+                IInvocationOperation invocation => (Method: (IMethodSymbol?)invocation.TargetMethod, Arguments: invocation.Arguments),
+                IObjectCreationOperation creation => (Method: creation.Constructor, Arguments: creation.Arguments),
+                _ => default,
+            } is not { Method: { } called, Arguments: var callArguments } ||
             compilation.GetTypeByMetadataName("System.Threading.Tasks.Task") is not { } taskType ||
             originalDelegate.DelegateInvokeMethod is not { } originalInvoke) {
             return false;
         }
 
-        foreach (var member in called.ContainingType.GetMembers(called.Name)) {
+        var lookupMethod = called.ReducedFrom ?? called;
+        var paramOrdinal = SymbolEqualityComparer.Default.Equals(parameter.ContainingSymbol, lookupMethod)
+            ? parameter.Ordinal
+            : parameter.Ordinal + 1;
+        var providedOrdinals = new HashSet<int>();
+        foreach (var callArg in callArguments) {
+            if (callArg.ArgumentKind != ArgumentKind.DefaultValue && callArg.Parameter is { } argParam) {
+                providedOrdinals.Add(SymbolEqualityComparer.Default.Equals(argParam.ContainingSymbol, lookupMethod)
+                    ? argParam.Ordinal
+                    : argParam.Ordinal + 1);
+            }
+        }
+
+        foreach (var member in lookupMethod.ContainingType.GetMembers(lookupMethod.Name)) {
             if (member is IMethodSymbol overload &&
-                overload.IsStatic == called.IsStatic &&
-                overload.Parameters.Length > parameter.Ordinal &&
-                overload.Parameters[parameter.Ordinal].Type is INamedTypeSymbol { DelegateInvokeMethod: { ReturnsVoid: false } overloadInvoke } &&
+                overload.IsStatic == lookupMethod.IsStatic &&
+                overload.IsExtensionMethod == lookupMethod.IsExtensionMethod &&
+                overload.Parameters.Length > paramOrdinal &&
+                ArgumentsFitOverload(overload, providedOrdinals) &&
+                overload.Parameters[paramOrdinal].Type is INamedTypeSymbol { DelegateInvokeMethod: { ReturnsVoid: false } overloadInvoke } &&
                 overloadInvoke.Parameters.Length == originalInvoke.Parameters.Length &&
                 ParametersCompatible(overloadInvoke, originalInvoke, compilation) &&
-                compilation.ClassifyCommonConversion(taskType, overloadInvoke.ReturnType).IsImplicit) {
+                compilation.ClassifyCommonConversion(taskType, overloadInvoke.ReturnType) is { IsIdentity: true } or { IsImplicit: true, IsReference: true }) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    private static bool ArgumentsFitOverload(IMethodSymbol overload, HashSet<int> providedOrdinals) {
+        foreach (var ordinal in providedOrdinals) {
+            if (ordinal >= overload.Parameters.Length) {
+                return false;
+            }
+        }
+
+        for (var i = 0; i < overload.Parameters.Length; i++) {
+            if (!providedOrdinals.Contains(i) && !overload.Parameters[i].IsOptional && !overload.Parameters[i].IsParams) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool ParametersCompatible(IMethodSymbol overloadInvoke, IMethodSymbol originalInvoke, Compilation compilation) {
@@ -125,7 +158,7 @@ internal static class AsyncVoid {
                     return false;
                 }
             } else if (!SymbolEqualityComparer.Default.Equals(expected.Type, actual.Type) &&
-                       !compilation.ClassifyCommonConversion(expected.Type, actual.Type).IsImplicit) {
+                       compilation.ClassifyCommonConversion(expected.Type, actual.Type) is not { IsImplicit: true, IsReference: true }) {
                 return false;
             }
         }

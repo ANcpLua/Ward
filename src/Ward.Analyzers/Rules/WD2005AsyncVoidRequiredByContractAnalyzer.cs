@@ -18,13 +18,34 @@ public sealed class WD2005AsyncVoidRequiredByContractAnalyzer : WardAnalyzer {
         }
     }
 
-    // A body that is one `try` with a `catch` or `catch (Exception)`, without a filter or a `throw` in it, is
-    // what the fix builds: no exception leaves the member. Up to 0.1.2 it was reported (issue 1).
-    private static bool CatchesEverything(MethodDeclarationSyntax method, SemanticModel model, CancellationToken cancellationToken) =>
-        method.Body is { Statements.Count: 1 } body && body.Statements[0] is TryStatementSyntax attempt &&
-        attempt.Catches.Any(clause =>
-            clause.Filter is null &&
-            !clause.Block.DescendantNodes().Any(static node => node is ThrowStatementSyntax or ThrowExpressionSyntax) &&
-            (clause.Declaration is null ||
-             SymbolEqualityComparer.Default.Equals(model.GetTypeInfo(clause.Declaration.Type, cancellationToken).Type, model.Compilation.GetTypeByMetadataName("System.Exception"))));
+    // A body that is one `try` with a `catch` or `catch (Exception)`, without a filter or any `throw` escaping
+    // a catch or finally block, is what the fix builds: no exception leaves the member. Up to 0.1.2 it was reported (issue 1).
+    private static bool CatchesEverything(MethodDeclarationSyntax method, SemanticModel model, CancellationToken cancellationToken) {
+        if (method.Body is not { Statements.Count: 1 } body || body.Statements[0] is not TryStatementSyntax attempt) {
+            return false;
+        }
+
+        if (attempt.Finally is { Block: var finalBlock } && ContainsThrow(finalBlock)) {
+            return false;
+        }
+
+        var catchesAll = false;
+        foreach (var clause in attempt.Catches) {
+            if (ContainsThrow(clause.Block)) {
+                return false;
+            }
+
+            if (clause.Filter is null &&
+                (clause.Declaration is null ||
+                 SymbolEqualityComparer.Default.Equals(model.GetTypeInfo(clause.Declaration.Type, cancellationToken).Type, model.Compilation.GetTypeByMetadataName("System.Exception")))) {
+                catchesAll = true;
+            }
+        }
+
+        return catchesAll;
+    }
+
+    private static bool ContainsThrow(BlockSyntax block) =>
+        block.DescendantNodes(static node => node is not AnonymousFunctionExpressionSyntax and not LocalFunctionStatementSyntax)
+            .Any(static node => node is ThrowStatementSyntax or ThrowExpressionSyntax);
 }
