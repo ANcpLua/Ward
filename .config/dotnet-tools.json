@@ -3,7 +3,7 @@
   "isRoot": true,
   "tools": {
     "reftrace": {
-      "version": "0.26.0",
+      "version": "0.26.2",
       "commands": [
         "ref"
       ],
