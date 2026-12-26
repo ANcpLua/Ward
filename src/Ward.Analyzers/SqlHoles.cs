@@ -8,44 +8,89 @@ internal enum SqlPosition { Value, Other }
 
 /// <summary>
 /// The string holes of the SQL assigned to a DbCommand's CommandText, interpolated or joined with `+`, that code
-/// does not fix, with their position. Shared by WD5001 and WD5002. Until 0.1.1 a hole outside value position went
-/// unreported; a review on 2026-12-11 asked for it back with advice that fits a name, since
-/// `SET search_path = {tenant}` from input is an injection point a parameter cannot close.
+/// does not fix, with their position. Shared by WD5001 and WD5002.
 /// </summary>
 internal static class SqlHoles {
-    public static IEnumerable<(SyntaxNode Hole, ExpressionSyntax Expression, SqlPosition Position)> Find(AssignmentExpressionSyntax assignment, SemanticModel model, CancellationToken cancellationToken) {
+    private const int MaxTextBranches = 256;
+    private const int MaxProductBranches = 16;
+    private const int MaxAddDepth = 128;
+    private const int MaxDepth = 4;
+
+    private static readonly Regex s_valueKeyword = new(
+        @"\b(?:I?LIKE|BETWEEN|SIMILAR\s+TO|GLOB|REGEXP|DISTINCT\s+FROM)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // PostgreSQL / DuckDB / MySQL SET statements take no parameter for unquoted settings (`SET search_path = {s}`,
+    // `SET TIME ZONE = {tz}`); T-SQL `SET @name = ...` sets a variable and stays a value.
+    private static readonly Regex s_setStatement = new(
+        @"^\s*SET\s+(?:(?:LOCAL|SESSION|GLOBAL|PERSIST)\s+)?(?:""(?:[^""]|"""")+""|[A-Za-z_][\w.]*(?:\s+[A-Za-z_]\w*)?)\s*(?:=|\bTO\b)\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    public static DbSymbols? CreateSymbols(Compilation compilation) => DbSymbols.TryCreate(compilation);
+
+    public static (SyntaxNode Hole, ExpressionSyntax Expression)? FindFirst(
+        AssignmentExpressionSyntax assignment,
+        SemanticModel model,
+        DbSymbols symbols,
+        SqlPosition desiredPosition,
+        CancellationToken cancellationToken) {
         var target = assignment.Left switch {
-            MemberAccessExpressionSyntax { Name.Identifier.Text: "CommandText" } member => (SyntaxNode)member,
-            IdentifierNameSyntax { Identifier.Text: "CommandText" } name => name,
-            MemberBindingExpressionSyntax { Name.Identifier.Text: "CommandText" } binding => binding,
+            MemberAccessExpressionSyntax { Name.Identifier.ValueText: "CommandText" } member => (SyntaxNode)member,
+            IdentifierNameSyntax { Identifier.ValueText: "CommandText" } name => name,
+            MemberBindingExpressionSyntax { Name.Identifier.ValueText: "CommandText" } binding => binding,
             _ => null,
         };
         if (target is null ||
             model.GetSymbolInfo(target, cancellationToken).Symbol is not IPropertySymbol property ||
-            !IsDbCommand(property.ContainingType)) {
-            yield break;
+            !symbols.IsDbCommand(property.ContainingType)) {
+            return null;
         }
 
-        foreach (var parts in ExpandParts(assignment.Right, model, cancellationToken)) {
-            foreach (var hole in Find(parts, model, cancellationToken)) {
-                yield return hole;
+        foreach (var parts in ExpandParts(assignment.Right, model, 0, cancellationToken)) {
+            if (FindInParts(parts, model, symbols, desiredPosition, cancellationToken) is { } found) {
+                return found;
             }
         }
+
+        return null;
     }
 
-    // The fuzz test put parentheses around the string on 2026-12-23 and both rules went quiet: they looked at
-    // the assigned expression only when it was the interpolated string itself.
-    private static IEnumerable<ExpressionSyntax> Texts(ExpressionSyntax assigned) => assigned switch {
-        ParenthesizedExpressionSyntax inner => Texts(inner.Expression),
-        PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression } suppressed => Texts(suppressed.Operand),
-        CastExpressionSyntax cast => Texts(cast.Expression),
-        ConditionalExpressionSyntax choice => Texts(choice.WhenTrue).Concat(Texts(choice.WhenFalse)),
-        SwitchExpressionSyntax choice => choice.Arms.SelectMany(static arm => Texts(arm.Expression)),
-        BinaryExpressionSyntax { RawKind: (int)SyntaxKind.CoalesceExpression } coalesce => Texts(coalesce.Left).Concat(Texts(coalesce.Right)),
-        _ => [assigned],
+    private static List<ExpressionSyntax> CollectTexts(ExpressionSyntax assigned) {
+        var results = new List<ExpressionSyntax>();
+        var stack = new Stack<ExpressionSyntax>();
+        stack.Push(assigned);
+        while (stack.Count > 0 && results.Count < MaxTextBranches) {
+            var current = stack.Pop();
+            switch (current) {
+                case ParenthesizedExpressionSyntax inner: stack.Push(inner.Expression); break;
+                case PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression } s: stack.Push(s.Operand); break;
+                case CastExpressionSyntax cast when CanExpand(cast.Expression): stack.Push(cast.Expression); break;
+                case BinaryExpressionSyntax { RawKind: (int)SyntaxKind.AsExpression } asExpr when CanExpand(asExpr.Left): stack.Push(asExpr.Left); break;
+                case ConditionalExpressionSyntax c: stack.Push(c.WhenFalse); stack.Push(c.WhenTrue); break;
+                case SwitchExpressionSyntax sw:
+                    for (var i = sw.Arms.Count - 1; i >= 0; i--) { stack.Push(sw.Arms[i].Expression); }
+                    break;
+                case BinaryExpressionSyntax { RawKind: (int)SyntaxKind.CoalesceExpression } co:
+                    stack.Push(co.Right); stack.Push(co.Left); break;
+                default: results.Add(current); break;
+            }
+        }
+
+        return results;
+    }
+
+    // Only unwrap `(string)x` / `x as string` when `x` expands into SQL structure; otherwise keep the cast
+    // so `+`-joined holes like `"SELECT * FROM " + (string)new BadString(1)` retain type `string`.
+    private static bool CanExpand(ExpressionSyntax expression) => expression switch {
+        InterpolatedStringExpressionSyntax or ConditionalExpressionSyntax or SwitchExpressionSyntax => true,
+        BinaryExpressionSyntax { RawKind: (int)SyntaxKind.AddExpression or (int)SyntaxKind.CoalesceExpression } => true,
+        ParenthesizedExpressionSyntax inner => CanExpand(inner.Expression),
+        PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression } s => CanExpand(s.Operand),
+        CastExpressionSyntax cast => CanExpand(cast.Expression),
+        BinaryExpressionSyntax { RawKind: (int)SyntaxKind.AsExpression } asExpr => CanExpand(asExpr.Left),
+        _ => false,
     };
 
-    /// <summary>SQL written in code (<see cref="Text"/>) or a hole in it; <see cref="Joined"/> for one that `+` adds.</summary>
     private readonly struct Part(string? text, SyntaxNode? hole, ExpressionSyntax? expression, bool joined) {
         public string? Text { get; } = text;
         public SyntaxNode? Hole { get; } = hole;
@@ -53,11 +98,10 @@ internal static class SqlHoles {
         public bool Joined { get; } = joined;
     }
 
-    private const int MaxProductBranches = 16;
-
-    private static List<List<Part>> ExpandParts(ExpressionSyntax text, SemanticModel model, CancellationToken cancellationToken) {
-        var branches = new List<List<Part>>();
-        foreach (var candidate in Texts(text)) {
+    private static List<List<Part>> ExpandParts(ExpressionSyntax text, SemanticModel model, int depth, CancellationToken cancellationToken) {
+        var candidates = CollectTexts(text);
+        var branches = new List<List<Part>>(candidates.Count);
+        foreach (var candidate in candidates) {
             switch (candidate) {
                 case InterpolatedStringExpressionSyntax interpolated: {
                     var parts = new List<Part>(interpolated.Contents.Count);
@@ -73,9 +117,9 @@ internal static class SqlHoles {
                 case var _ when model.GetConstantValue(candidate, cancellationToken) is { HasValue: true, Value: string constant }:
                     branches.Add([new Part(constant, null, null, joined: false)]);
                     break;
-                case BinaryExpressionSyntax { RawKind: (int)SyntaxKind.AddExpression } sum: {
-                    var leftBranches = ExpandParts(sum.Left, model, cancellationToken);
-                    var rightBranches = ExpandParts(sum.Right, model, cancellationToken);
+                case BinaryExpressionSyntax { RawKind: (int)SyntaxKind.AddExpression } sum when depth < MaxAddDepth: {
+                    var leftBranches = ExpandParts(sum.Left, model, depth + 1, cancellationToken);
+                    var rightBranches = ExpandParts(sum.Right, model, depth + 1, cancellationToken);
                     if (leftBranches.Count == 0 || rightBranches.Count == 0) {
                         break;
                     }
@@ -86,9 +130,7 @@ internal static class SqlHoles {
                                 branches.Add(CombineParts(left, right));
                             }
                         }
-                    }
-                    else {
-                        // Cap only the cartesian product so every left and every right branch still runs at least once.
+                    } else {
                         var count = Math.Max(leftBranches.Count, rightBranches.Count);
                         for (var i = 0; i < count; i++) {
                             branches.Add(CombineParts(leftBranches[i % leftBranches.Count], rightBranches[i % rightBranches.Count]));
@@ -113,202 +155,427 @@ internal static class SqlHoles {
         return combined;
     }
 
-    private static IEnumerable<(SyntaxNode Hole, ExpressionSyntax Expression, SqlPosition Position)> Find(List<Part> parts, SemanticModel model, CancellationToken cancellationToken) {
-        // The SQL before each hole, earlier holes as `?`: a hole's position depends on all of it, since a
-        // literal opened before an earlier hole may still be open (`'{lo}-{hi}'`).
-        var sql = new StringBuilder();
+    private static (SyntaxNode Hole, ExpressionSyntax Expression)? FindInParts(
+        List<Part> parts,
+        SemanticModel model,
+        DbSymbols symbols,
+        SqlPosition desiredPosition,
+        CancellationToken cancellationToken) {
+        var lexer = new SqlLexer();
         for (var i = 0; i < parts.Count; i++) {
             if (parts[i] is not { Hole: { } hole, Expression: { } expression }) {
-                sql.Append(parts[i].Text);
-                continue;
-            }
-
-            var before = sql.ToString();
-            sql.Append('?');
-            var state = Lex(before);
-            if (model.GetTypeInfo(expression, cancellationToken).Type?.SpecialType is not (SpecialType.System_String or SpecialType.System_Object or SpecialType.System_Char) ||
-                model.GetConstantValue(expression, cancellationToken).HasValue ||
-                IsFixedInCode(expression, model, quoting: state.Inside != Inside.SingleQuote, cancellationToken)) {
-                continue;
-            }
-
-            if (IsValuePosition(before, i + 1 < parts.Count ? parts[i + 1].Text ?? "" : "", state)) {
-                yield return (hole, expression, SqlPosition.Value);
-            }
-            else if (!parts[i].Joined) {
-                // `select + " LIMIT 1"`: what `+` adds outside value position is SQL built elsewhere.
-                yield return (hole, expression, SqlPosition.Other);
-            }
-        }
-    }
-
-    // Inside a single-quoted literal a hole is a value, whatever text is next to it (`LIKE '%{term}%'`,
-    // `'{file}.json'`), also in a SET statement: up to 0.1.2 the text beside the hole decided, so these were
-    // names whose identifier quoting leaves a `'` free to end the literal (issue 1, review of c35dd77).
-    // Outside quotes a value sits right after a comparison, LIKE, BETWEEN or BETWEEN … AND, or in an
-    // `IN (…)` or `VALUES (…)` list; a table or column name sits after FROM or SELECT, in double quotes, or
-    // before a dot. nami's five remaining findings on 2026-12-11 were all names or numbers (`FROM {source}`,
-    // `"{column}"`, `{table}.project_id`, `LIMIT {limit}`).
-    private static bool IsValuePosition(string before, string after, SqlState state) {
-        if (state.Inside == Inside.SingleQuote) {
-            return true;
-        }
-
-        if (state.Inside != Inside.Sql || after.StartsWith(".", StringComparison.Ordinal) || InSetStatement(before)) {
-            return false;
-        }
-
-        var text = before.TrimEnd();
-        return text.EndsWith("=", StringComparison.Ordinal) || text.EndsWith("<", StringComparison.Ordinal) || text.EndsWith(">", StringComparison.Ordinal) ||
-               s_valueKeyword.IsMatch(text) ||
-               (state.InValueList && (text.EndsWith("(", StringComparison.Ordinal) || text.EndsWith(",", StringComparison.Ordinal)));
-    }
-
-    private static readonly Regex s_valueKeyword = new(
-        @"(?:\b(?:I?LIKE|BETWEEN)|\bBETWEEN\s+(?:'(?:[^']|'')*'|[^\s']+)\s+AND)$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
-    // `SET search_path = {schema}`: PostgreSQL and DuckDB take no parameter in a SET statement (the
-    // 2026-12-11 debunk), so an unquoted hole is not a value position even after `=`. The statement is the
-    // text since the last `;`; a T-SQL `SET @name = ...` sets a variable and stays a value.
-    private static bool InSetStatement(string before) =>
-        s_setStatement.IsMatch(before.Substring(before.LastIndexOf(';') + 1));
-
-    private static readonly Regex s_setStatement = new(
-        @"^\s*SET\s+(?:(?:LOCAL|SESSION)\s+)?[A-Za-z_][\w.]*\s*(?:=|\bTO\b)\s*$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
-    private enum Inside { Sql, SingleQuote, DoubleQuote, Comment }
-
-    /// <summary>Where the SQL text before a hole ends: inside a quote or comment, and inside a value list.</summary>
-    private readonly struct SqlState(Inside inside, bool inValueList) {
-        public Inside Inside { get; } = inside;
-        public bool InValueList { get; } = inValueList;
-    }
-
-    // `''` and `""` close and reopen, which leaves the state as an escaped quote should. A paren holds values
-    // when VALUES or IN opens it, or when it follows such a list after a comma (`VALUES (1, 'a'), (2, {x})`).
-    private static SqlState Lex(string sql) {
-        var inside = Inside.Sql;
-        var lists = new Stack<bool>();
-        var afterList = false;
-        for (var i = 0; i < sql.Length; i++) {
-            var c = sql[i];
-            if (inside != Inside.Sql) {
-                if ((inside == Inside.SingleQuote && c == '\'') || (inside == Inside.DoubleQuote && c == '"')) {
-                    inside = Inside.Sql;
+                if (parts[i].Text is { } literal) {
+                    lexer.Advance(literal);
                 }
 
                 continue;
             }
 
-            var next = i + 1 < sql.Length ? sql[i + 1] : '\0';
-            switch (c) {
-                case '\'':
-                    inside = Inside.SingleQuote;
-                    break;
-                case '"':
-                    inside = Inside.DoubleQuote;
-                    break;
-                case '-' when next == '-':
-                    i = sql.IndexOf('\n', i);
-                    if (i < 0) {
-                        return new SqlState(Inside.Comment, inValueList: false);
+            // Lex constant string holes as their SQL text so quotes/clauses stay accurate for later holes.
+            var unwrapped = UnwrapSyntax(expression);
+            var constant = model.GetConstantValue(unwrapped, cancellationToken);
+            if (constant.HasValue) {
+                if (constant.Value is string constantText) {
+                    lexer.Advance(constantText);
+                } else {
+                    lexer.AdvancePlaceholder();
+                }
+
+                continue;
+            }
+
+            var operation = model.GetOperation(unwrapped, cancellationToken);
+            var type = operation?.Type ?? model.GetTypeInfo(unwrapped, cancellationToken).Type;
+            var insideString = lexer.IsInsideStringLiteral;
+            var isValue = lexer.IsValuePosition(i + 1 < parts.Count ? parts[i + 1].Text ?? "" : "");
+            var hasSqlBefore = lexer.HasSqlText;
+            lexer.AdvancePlaceholder();
+
+            if (!IsStringLikeType(type, symbols)) {
+                continue;
+            }
+
+            if (operation is not null &&
+                IsFixedText(operation, new Scope(model, symbols, model.GetEnclosingSymbol(unwrapped.SpanStart, cancellationToken)?.ContainingType, null, !insideString, cancellationToken), 0)) {
+                continue;
+            }
+
+            if (isValue) {
+                if (desiredPosition == SqlPosition.Value) {
+                    return (hole, expression);
+                }
+            } else if ((!parts[i].Joined || hasSqlBefore) && desiredPosition == SqlPosition.Other) {
+                return (hole, expression);
+            }
+        }
+
+        return null;
+    }
+
+    private static ExpressionSyntax UnwrapSyntax(ExpressionSyntax expression) {
+        while (true) {
+            if (expression is ParenthesizedExpressionSyntax p) { expression = p.Expression; }
+            else if (expression is PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression } s) { expression = s.Operand; }
+            else { return expression; }
+        }
+    }
+
+    private static bool IsStringLikeType(ITypeSymbol? type, DbSymbols symbols) {
+        if (type is null) {
+            return false;
+        }
+
+        if (type.SpecialType is SpecialType.System_String or SpecialType.System_Object or SpecialType.System_Char ||
+            type.TypeKind == TypeKind.Dynamic) {
+            return true;
+        }
+
+        if (type is INamedTypeSymbol named) {
+            if (symbols.StringBuilder is not null && SymbolEqualityComparer.Default.Equals(named, symbols.StringBuilder)) {
+                return true;
+            }
+
+            if (named.TypeArguments.Length == 1 && named.TypeArguments[0].SpecialType == SpecialType.System_Char) {
+                var def = named.OriginalDefinition;
+                return def.SpecialType == SpecialType.System_Nullable_T ||
+                       (symbols.ReadOnlySpanOfT is not null && SymbolEqualityComparer.Default.Equals(def, symbols.ReadOnlySpanOfT)) ||
+                       (symbols.SpanOfT is not null && SymbolEqualityComparer.Default.Equals(def, symbols.SpanOfT));
+            }
+        }
+
+        return false;
+    }
+
+    private enum SqlInside { Sql, Quoted, EscapeSingleQuote, Bracket, DollarQuote, LineComment, BlockComment }
+    private enum ParenKind { Other, ValueList, Subquery }
+
+    /// <summary>
+    /// Incremental O(L) SQL lexer across parts of a CommandText expression. Strips comments into <c>_clean</c>
+    /// (resetting on unquoted/uncommented `;`) and tracks quotes, value lists, subqueries, and `BETWEEN ... AND`
+    /// in a single forward pass with zero per-hole re-lexing or substring allocations.
+    /// </summary>
+    private sealed class SqlLexer {
+        private readonly StringBuilder _clean = new();
+        private readonly Stack<ParenKind> _parens = new();
+        private string _dollarTag = "";
+        private char _quoteChar;
+        private int _blockCommentDepth;
+        private int _betweenDepth = -1;
+        private int _wordStart = -1;
+        private bool _afterValueList;
+        private bool _parenJustOpened;
+        private bool _afterBetweenAnd;
+        private bool _escapeNext;
+
+        public SqlInside Inside { get; private set; } = SqlInside.Sql;
+        public bool IsInsideStringLiteral =>
+            Inside is SqlInside.EscapeSingleQuote or SqlInside.DollarQuote ||
+            (Inside == SqlInside.Quoted && _quoteChar == '\'');
+        public bool HasSqlText { get; private set; }
+
+        public void AdvancePlaceholder() {
+            FlushWord();
+            _escapeNext = false;
+            if (Inside == SqlInside.Sql) {
+                _clean.Append('?');
+                _afterValueList = false;
+                _parenJustOpened = false;
+                _afterBetweenAnd = false;
+            }
+        }
+
+        public void Advance(string sql) {
+            for (var i = 0; i < sql.Length; i++) {
+                var c = sql[i];
+                var next = i + 1 < sql.Length ? sql[i + 1] : '\0';
+
+                if (Inside != SqlInside.Sql) {
+                    AdvanceNonSql(sql, ref i, c, next);
+                    continue;
+                }
+
+                if (c == '-' && next == '-') { FlushWord(); Inside = SqlInside.LineComment; i++; continue; }
+                if (c == '/' && next == '*') { FlushWord(); Inside = SqlInside.BlockComment; _blockCommentDepth = 1; i++; continue; }
+
+                if (!char.IsWhiteSpace(c)) {
+                    HasSqlText = true;
+                }
+
+                if (IsWordChar(c)) {
+                    if ((c == 'E' || c == 'e') && next == '\'' && _wordStart < 0) {
+                        _clean.Append(c).Append(next);
+                        i++;
+                        EnterQuote(SqlInside.EscapeSingleQuote);
+                        continue;
                     }
 
-                    break;
-                case '/' when next == '*':
-                    i = sql.IndexOf("*/", i + 2, StringComparison.Ordinal);
-                    if (i < 0) {
-                        return new SqlState(Inside.Comment, inValueList: false);
+                    if (_wordStart < 0) {
+                        _wordStart = _clean.Length;
                     }
 
-                    i++;
-                    break;
-                case '(':
-                    var head = sql.Substring(0, i).TrimEnd();
-                    lists.Push(s_listHead.IsMatch(head) || (afterList && head.EndsWith(",", StringComparison.Ordinal)));
-                    afterList = false;
-                    break;
-                case ')':
-                    afterList = lists.Count > 0 && lists.Pop();
-                    break;
-                default:
+                    _clean.Append(c);
+                    _afterValueList = false;
+                    _afterBetweenAnd = false;
+                    continue;
+                }
+
+                FlushWord();
+
+                if (c == ';') {
+                    _clean.Clear();
+                    _parens.Clear();
+                    _betweenDepth = -1;
+                    _afterValueList = false;
+                    _parenJustOpened = false;
+                    _afterBetweenAnd = false;
+                } else if (c is '\'' or '"' or '`') {
+                    _clean.Append(c);
+                    _quoteChar = c;
+                    EnterQuote(SqlInside.Quoted);
+                } else if (c == '[') {
+                    _clean.Append(c);
+                    EnterQuote(SqlInside.Bracket);
+                } else if (c == '$' && TryMatchDollarTag(sql, i, out var tag)) {
+                    _clean.Append(tag);
+                    i += tag.Length - 1;
+                    _dollarTag = tag;
+                    EnterQuote(SqlInside.DollarQuote);
+                } else if (c == '(') {
+                    var inList = EndsWithWord(_clean, "VALUES") ||
+                                 EndsWithWord(_clean, "IN") ||
+                                 (_afterValueList && EndsWithTrimmedChar(_clean, ',')) ||
+                                 (_parens.Count > 0 && _parens.Peek() == ParenKind.ValueList);
+                    _parens.Push(inList ? ParenKind.ValueList : ParenKind.Other);
+                    _afterValueList = false;
+                    _parenJustOpened = true;
+                    _afterBetweenAnd = false;
+                    _clean.Append(c);
+                } else if (c == ')') {
+                    _afterValueList = _parens.Count > 0 && _parens.Pop() == ParenKind.ValueList;
+                    if (_betweenDepth > _parens.Count) {
+                        _betweenDepth = -1;
+                    }
+
+                    _parenJustOpened = false;
+                    _afterBetweenAnd = false;
+                    _clean.Append(c);
+                } else {
+                    _clean.Append(c);
+                    if (c == ',' && _parens.Count == _betweenDepth) {
+                        _betweenDepth = -1;
+                    }
+
                     if (c != ',' && !char.IsWhiteSpace(c)) {
-                        afterList = false;
+                        _afterValueList = false;
+                        _parenJustOpened = false;
+                        _afterBetweenAnd = false;
                     }
+                }
+            }
+        }
 
+        private void AdvanceNonSql(string sql, ref int i, char c, char next) {
+            switch (Inside) {
+                case SqlInside.Quoted:
+                    _clean.Append(c);
+                    if (c == _quoteChar) { Inside = SqlInside.Sql; }
+                    break;
+                case SqlInside.EscapeSingleQuote:
+                    _clean.Append(c);
+                    if (_escapeNext) { _escapeNext = false; }
+                    else if (c == '\\') { _escapeNext = true; }
+                    else if (c == '\'') {
+                        if (next == '\'') { _clean.Append(next); i++; }
+                        else { Inside = SqlInside.Sql; }
+                    }
+                    break;
+                case SqlInside.Bracket:
+                    _clean.Append(c);
+                    if (c == ']') {
+                        if (next == ']') { _clean.Append(next); i++; }
+                        else { Inside = SqlInside.Sql; }
+                    }
+                    break;
+                case SqlInside.DollarQuote:
+                    if (c == '$' && MatchesAt(sql, i, _dollarTag)) {
+                        _clean.Append(_dollarTag);
+                        i += _dollarTag.Length - 1;
+                        Inside = SqlInside.Sql;
+                    } else {
+                        _clean.Append(c);
+                    }
+                    break;
+                case SqlInside.LineComment:
+                    if (c is '\n' or '\r') { Inside = SqlInside.Sql; _clean.Append(' '); }
+                    break;
+                case SqlInside.BlockComment:
+                    if (c == '/' && next == '*') { _blockCommentDepth++; i++; }
+                    else if (c == '*' && next == '/') {
+                        i++;
+                        if (--_blockCommentDepth == 0) { Inside = SqlInside.Sql; _clean.Append(' '); }
+                    }
                     break;
             }
         }
 
-        return new SqlState(inside, lists.Count > 0 && lists.Peek());
-    }
+        private void EnterQuote(SqlInside kind) {
+            Inside = kind;
+            _escapeNext = false;
+            _afterValueList = false;
+            _parenJustOpened = false;
+            _afterBetweenAnd = false;
+        }
 
-    private static readonly Regex s_listHead = new(@"\b(?:VALUES|IN)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        private void FlushWord() {
+            if (_wordStart < 0) {
+                return;
+            }
 
-    // A static member holds SQL shape decided in code (nami's generated column lists), a call to a
-    // Quote/Escape method is the sanitizer itself, and a `switch` or `?:` whose results are all constants is
-    // an allow-list in the hole; none is text from input. nami's six findings on 2026-12-11 were the first
-    // two kinds, and its CA2100 review had traced each to generated or quoted text.
-    // Inside a single-quoted literal identifier quoting fixes nothing (`'{QuoteIdentifier(ms)}'` still ends at
-    // a `'` in the input), so `quoting` is false there and a Quote/Escape call does not count (issue 1).
-    private static bool IsFixedInCode(ExpressionSyntax expression, SemanticModel model, bool quoting, CancellationToken cancellationToken) {
-        var symbol = model.GetSymbolInfo(expression, cancellationToken).Symbol;
-        if (symbol is IFieldSymbol { IsStatic: true } or IPropertySymbol { IsStatic: true }) {
+            var start = _wordStart;
+            var end = _clean.Length;
+            _wordStart = -1;
+
+            if (_parenJustOpened) {
+                _parenJustOpened = false;
+                if (_parens.Count > 0 && _parens.Peek() == ParenKind.ValueList &&
+                    (EqualsWord(_clean, start, end, "SELECT") || EqualsWord(_clean, start, end, "WITH"))) {
+                    _parens.Pop();
+                    _parens.Push(ParenKind.Subquery);
+                }
+            }
+
+            if (EqualsWord(_clean, start, end, "BETWEEN")) {
+                _betweenDepth = _parens.Count;
+                _afterBetweenAnd = false;
+            } else if (_parens.Count == _betweenDepth) {
+                if (EqualsWord(_clean, start, end, "AND")) {
+                    _afterBetweenAnd = true;
+                    _betweenDepth = -1;
+                } else if (EqualsWord(_clean, start, end, "OR") || EqualsWord(_clean, start, end, "WHERE")) {
+                    _betweenDepth = -1;
+                }
+            }
+        }
+
+        public bool IsValuePosition(string after) {
+            FlushWord();
+            if (IsInsideStringLiteral) {
+                return true;
+            }
+
+            if (Inside != SqlInside.Sql || after.StartsWith(".", StringComparison.Ordinal)) {
+                return false;
+            }
+
+            var end = TrimmedEnd(_clean);
+            if (end == 0) {
+                return false;
+            }
+
+            var last = _clean[end - 1];
+            if ((last == '=' || EndsWithWord(_clean, end, "TO")) && s_setStatement.IsMatch(_clean.ToString())) {
+                return false;
+            }
+
+            return last is '=' or '<' or '>' ||
+                   _afterBetweenAnd ||
+                   (_parens.Count > 0 && _parens.Peek() == ParenKind.ValueList && last is '(' or ',') ||
+                   s_valueKeyword.IsMatch(_clean.ToString(0, end));
+        }
+
+        private static bool TryMatchDollarTag(string sql, int start, out string tag) {
+            var i = start + 1;
+            if (i < sql.Length && sql[i] == '$') {
+                tag = "$$";
+                return true;
+            }
+
+            if (i < sql.Length && (char.IsLetter(sql[i]) || sql[i] == '_')) {
+                while (i < sql.Length && IsWordChar(sql[i])) {
+                    i++;
+                }
+
+                if (i < sql.Length && sql[i] == '$') {
+                    tag = sql.Substring(start, i - start + 1);
+                    return true;
+                }
+            }
+
+            tag = "";
+            return false;
+        }
+
+        private static bool MatchesAt(string sql, int index, string value) =>
+            index + value.Length <= sql.Length && string.CompareOrdinal(sql, index, value, 0, value.Length) == 0;
+
+        private static int TrimmedEnd(StringBuilder sb) {
+            var end = sb.Length;
+            while (end > 0 && char.IsWhiteSpace(sb[end - 1])) { end--; }
+            return end;
+        }
+
+        private static bool EndsWithTrimmedChar(StringBuilder sb, char expected) {
+            var end = TrimmedEnd(sb);
+            return end > 0 && sb[end - 1] == expected;
+        }
+
+        private static bool EndsWithWord(StringBuilder sb, string word) => EndsWithWord(sb, TrimmedEnd(sb), word);
+
+        private static bool EndsWithWord(StringBuilder sb, int end, string word) =>
+            end >= word.Length &&
+            (end == word.Length || !IsWordChar(sb[end - word.Length - 1])) &&
+            EqualsWord(sb, end - word.Length, end, word);
+
+        private static bool EqualsWord(StringBuilder sb, int start, int end, string word) {
+            if (end - start != word.Length) { return false; }
+            for (var i = 0; i < word.Length; i++) {
+                if (char.ToUpperInvariant(sb[start + i]) != word[i]) { return false; }
+            }
             return true;
         }
 
-        while (expression is ParenthesizedExpressionSyntax parenthesized) {
-            expression = parenthesized.Expression;
-        }
-
-        return model.GetOperation(expression, cancellationToken) is { } operation &&
-               IsFixedText(operation, new Scope(model, model.GetEnclosingSymbol(expression.SpanStart, cancellationToken)?.ContainingType, null, quoting, cancellationToken), 0);
+        private static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c == '_';
     }
 
-    /// <summary>Where <see cref="IsFixedText"/> looks: the file's model, the type the hole is in, the in-file
-    /// helper being read, if any, and whether identifier quoting fixes the hole.</summary>
-    private readonly struct Scope(SemanticModel model, INamedTypeSymbol? type, IMethodSymbol? helper, bool quoting, CancellationToken cancellationToken) {
+    private readonly struct Scope(
+        SemanticModel model,
+        DbSymbols symbols,
+        INamedTypeSymbol? type,
+        IMethodSymbol? helper,
+        bool quoting,
+        CancellationToken cancellationToken) {
         public SemanticModel Model { get; } = model;
+        public DbSymbols Symbols { get; } = symbols;
         public INamedTypeSymbol? Type { get; } = type;
         public IMethodSymbol? Helper { get; } = helper;
         public bool Quoting { get; } = quoting;
         public CancellationToken CancellationToken { get; } = cancellationToken;
     }
 
-    private const int MaxDepth = 4;
-
-    /// <summary>
-    /// Whether the text comes only from code: constants and `+`, interpolation, `?:` or `switch` over them
-    /// (a condition only chooses). Outside a helper also a static member, a Quote/Escape call, a local
-    /// never written after its declaration whose initializer qualifies (nami's StoreScan: `var source =
-    /// Quote(schema) + "." + Quote(table)`), and a call to an in-file helper with constant arguments (nami's
-    /// `{At("metric_points")}`, 2026-12-11). Inside that helper only its parameters, constants and static
-    /// readonly fields count, so a helper that reads anything else keeps the hole reported.
-    /// </summary>
     private static bool IsFixedText(IOperation operation, Scope scope, int depth) {
         switch (operation) {
             case { ConstantValue.HasValue: true }:
             case IThrowOperation:
             case IFieldReferenceOperation { Field: { IsStatic: true, IsReadOnly: true } }:
                 return true;
-            case IConversionOperation conversion:
+            case IConversionOperation { Conversion.IsUserDefined: false } conversion:
                 return IsFixedText(conversion.Operand, scope, depth);
             case IBinaryOperation { OperatorKind: BinaryOperatorKind.Add } concatenation:
                 return IsFixedText(concatenation.LeftOperand, scope, depth) && IsFixedText(concatenation.RightOperand, scope, depth);
+            case ICoalesceOperation coalesce:
+                return IsFixedText(coalesce.Value, scope, depth) && IsFixedText(coalesce.WhenNull, scope, depth);
             case IInterpolatedStringOperation interpolated:
                 foreach (var part in interpolated.Parts) {
-                    if (part is IInterpolationOperation hole && !IsFixedText(hole.Expression, scope, depth)) {
-                        return false;
-                    }
+                    if (part is IInterpolationOperation hole && !IsFixedText(hole.Expression, scope, depth)) { return false; }
                 }
-
                 return true;
             case IConditionalOperation conditional:
                 return conditional.WhenFalse is not null && IsFixedText(conditional.WhenTrue, scope, depth) && IsFixedText(conditional.WhenFalse, scope, depth);
             case ISwitchExpressionOperation choice:
-                return choice.Arms.All(arm => IsFixedText(arm.Value, scope, depth));
+                foreach (var arm in choice.Arms) {
+                    if (!IsFixedText(arm.Value, scope, depth)) { return false; }
+                }
+                return true;
             case IParameterReferenceOperation parameter:
                 return scope.Helper is not null && SymbolEqualityComparer.Default.Equals(parameter.Parameter.ContainingSymbol, scope.Helper);
         }
@@ -319,17 +586,15 @@ internal static class SqlHoles {
 
         return operation switch {
             IFieldReferenceOperation { Field.IsStatic: true } or IPropertyReferenceOperation { Property.IsStatic: true } => true,
-            IInvocationOperation invocation => (scope.Quoting && IsSanitizer(invocation.TargetMethod)) || IsFixedJoin(invocation, scope, depth) ||
+            IInvocationOperation invocation => (scope.Quoting && IsSanitizer(invocation.TargetMethod, scope.Symbols)) ||
+                                               IsFixedJoin(invocation, scope, depth) ||
                                                IsFixedHelperCall(invocation, scope, depth),
             ILocalReferenceOperation local => IsFixedLocal(local.Local, scope, depth),
             _ => false,
         };
     }
 
-    // A method named Quote… or Escape…, and none from the System namespaces but DbCommandBuilder's
-    // QuoteIdentifier: up to 0.1.2 any name containing Quote or Escape counted, so `StripQuotes(table)` and
-    // `Regex.Escape(table)` passed as quoted (issue 1).
-    private static bool IsSanitizer(IMethodSymbol method) {
+    private static bool IsSanitizer(IMethodSymbol method, DbSymbols symbols) {
         if (!method.Name.StartsWith("Quote", StringComparison.Ordinal) && !method.Name.StartsWith("Escape", StringComparison.Ordinal)) {
             return false;
         }
@@ -339,44 +604,43 @@ internal static class SqlHoles {
             root = root.ContainingNamespace;
         }
 
-        if (root?.Name != "System") {
-            return true;
-        }
-
-        for (var type = method.ContainingType; type is not null; type = type.BaseType) {
-            if (type is { Name: "DbCommandBuilder", ContainingNamespace: { Name: "Common", ContainingNamespace: { Name: "Data", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } } }) {
-                return true;
-            }
-        }
-
-        return false;
+        return root?.Name != "System" ||
+               (symbols.DbCommandBuilder is not null && SyntaxFacts.InheritsFrom(method.ContainingType, symbols.DbCommandBuilder));
     }
 
-    // `string.Join(", ", Columns)` or `string.Concat(...)` over fixed text joins names fixed in code (issue 1).
-    private static bool IsFixedJoin(IInvocationOperation invocation, Scope scope, int depth) =>
-        invocation.TargetMethod is { Name: "Join" or "Concat", ContainingType.SpecialType: SpecialType.System_String } &&
-        invocation.Arguments.All(argument => UnwrapConversions(argument.Value) switch {
-            IArrayCreationOperation { Initializer: { } elements } =>
-                elements.ElementValues.All(element => IsFixedText(element, scope, depth + 1)),
-            ICollectionExpressionOperation collection =>
-                collection.Elements.All(element => element is not ISpreadOperation && IsFixedText(element, scope, depth + 1)),
-            var value => IsFixedText(value, scope, depth + 1),
-        });
-
-    private static IOperation UnwrapConversions(IOperation operation) {
-        while (operation is IConversionOperation conversion) {
-            operation = conversion.Operand;
+    private static bool IsFixedJoin(IInvocationOperation invocation, Scope scope, int depth) {
+        if (invocation.TargetMethod is not { Name: "Join" or "Concat", ContainingType.SpecialType: SpecialType.System_String }) {
+            return false;
         }
 
-        return operation;
+        foreach (var argument in invocation.Arguments) {
+            var unwrapped = argument.Value;
+            while (unwrapped is IConversionOperation { Conversion.IsUserDefined: false } c) { unwrapped = c.Operand; }
+            var fixedArg = unwrapped switch {
+                IArrayCreationOperation { Initializer: { } elements } => AllFixed(elements.ElementValues, scope, depth + 1, forbidSpread: false),
+                ICollectionExpressionOperation collection => AllFixed(collection.Elements, scope, depth + 1, forbidSpread: true),
+                var value => IsFixedText(value, scope, depth + 1),
+            };
+            if (!fixedArg) { return false; }
+        }
+
+        return true;
     }
 
-    // A local function, or a private or static method of the same type, declared in this file, called with
-    // constant arguments only; its returned expression must be fixed text over its parameters.
+    private static bool AllFixed(ImmutableArray<IOperation> items, Scope scope, int depth, bool forbidSpread) {
+        foreach (var item in items) {
+            if ((forbidSpread && item is ISpreadOperation) || !IsFixedText(item, scope, depth)) { return false; }
+        }
+        return true;
+    }
+
     private static bool IsFixedHelperCall(IInvocationOperation invocation, Scope scope, int depth) {
         var helper = invocation.TargetMethod;
-        if (!invocation.Arguments.All(static argument => argument.Value.ConstantValue.HasValue) ||
-            helper.DeclaringSyntaxReferences.Length != 1 ||
+        foreach (var argument in invocation.Arguments) {
+            if (!argument.Value.ConstantValue.HasValue) { return false; }
+        }
+
+        if (helper.DeclaringSyntaxReferences.Length != 1 ||
             helper.DeclaringSyntaxReferences[0].SyntaxTree != scope.Model.SyntaxTree ||
             !(helper.MethodKind == MethodKind.LocalFunction ||
               (helper.MethodKind == MethodKind.Ordinary && (helper.DeclaredAccessibility == Accessibility.Private || helper.IsStatic) &&
@@ -392,13 +656,12 @@ internal static class SqlHoles {
         };
         return returned is not null &&
                scope.Model.GetOperation(returned, scope.CancellationToken) is { } operation &&
-               IsFixedText(operation, new Scope(scope.Model, scope.Type, helper, scope.Quoting, scope.CancellationToken), depth + 1);
+               IsFixedText(operation, new Scope(scope.Model, scope.Symbols, scope.Type, helper, scope.Quoting, scope.CancellationToken), depth + 1);
     }
 
     private static ExpressionSyntax? ReturnedExpression(ArrowExpressionClauseSyntax? arrow, BlockSyntax? body) =>
         arrow?.Expression ?? (body is { Statements.Count: 1 } && body.Statements[0] is ReturnStatementSyntax { Expression: { } value } ? value : null);
 
-    // A local whose initializer is fixed text and which nothing writes after its declaration.
     private static bool IsFixedLocal(ILocalSymbol local, Scope scope, int depth) {
         if (local.DeclaringSyntaxReferences.Length != 1 ||
             local.DeclaringSyntaxReferences[0].GetSyntax(scope.CancellationToken) is not VariableDeclaratorSyntax { Initializer.Value: { } initializer } declarator ||
@@ -410,16 +673,20 @@ internal static class SqlHoles {
         return scope.Model.GetOperation(initializer, scope.CancellationToken) is { } operation && IsFixedText(operation, scope, depth + 1);
     }
 
-    // Looked up in the whole member, not the declaring block: a local declared in one switch section is in
-    // scope in the others, and up to 0.1.2 a write there went unseen, as did a deconstruction (issue 1).
     private static bool IsWrittenAgain(VariableDeclaratorSyntax declarator, ILocalSymbol local, Scope scope) {
-        var body = declarator.Ancestors().FirstOrDefault(static node => node is MemberDeclarationSyntax and not GlobalStatementSyntax or CompilationUnitSyntax);
-        if (body is null) {
-            return true;
+        SyntaxNode? body = null;
+        for (var current = declarator.Parent; current is not null; current = current.Parent) {
+            if (current is (MemberDeclarationSyntax and not GlobalStatementSyntax) or CompilationUnitSyntax) {
+                body = current;
+                break;
+            }
         }
 
-        foreach (var name in body.DescendantNodes().OfType<IdentifierNameSyntax>()) {
-            if (name.Identifier.ValueText == local.Name &&
+        if (body is null) { return true; }
+
+        foreach (var node in body.DescendantNodes()) {
+            if (node is IdentifierNameSyntax name &&
+                name.Identifier.ValueText == local.Name &&
                 IsWrite(name) &&
                 SymbolEqualityComparer.Default.Equals(scope.Model.GetSymbolInfo(name, scope.CancellationToken).Symbol, local)) {
                 return true;
@@ -429,18 +696,11 @@ internal static class SqlHoles {
         return false;
     }
 
-    // `x = …`, `x += …`, `(x) = …`, `(x, _) = …`, `out x`, `ref x`, `x++`.
     private static bool IsWrite(ExpressionSyntax target) {
         while (true) {
-            if (target.Parent is ParenthesizedExpressionSyntax parenthesized) {
-                target = parenthesized;
-            }
-            else if (target.Parent is ArgumentSyntax { Parent: TupleExpressionSyntax tuple } element && element.RefKindKeyword.IsKind(SyntaxKind.None)) {
-                target = tuple;
-            }
-            else {
-                break;
-            }
+            if (target.Parent is ParenthesizedExpressionSyntax parenthesized) { target = parenthesized; }
+            else if (target.Parent is ArgumentSyntax { Parent: TupleExpressionSyntax tuple } element && element.RefKindKeyword.IsKind(SyntaxKind.None)) { target = tuple; }
+            else { break; }
         }
 
         return target.Parent switch {
@@ -453,19 +713,36 @@ internal static class SqlHoles {
         };
     }
 
-    private static bool IsDbCommand(ITypeSymbol type) {
-        for (var current = type; current is not null; current = current.BaseType) {
-            if (current is { Name: "DbCommand", ContainingNamespace: { Name: "Common", ContainingNamespace: { Name: "Data", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } } }) {
-                return true;
+    internal sealed class DbSymbols(
+        INamedTypeSymbol? dbCommand,
+        INamedTypeSymbol? iDbCommand,
+        INamedTypeSymbol? dbCommandBuilder,
+        INamedTypeSymbol? stringBuilder,
+        INamedTypeSymbol? readOnlySpanOfT,
+        INamedTypeSymbol? spanOfT) {
+        public INamedTypeSymbol? DbCommandBuilder { get; } = dbCommandBuilder;
+        public INamedTypeSymbol? StringBuilder { get; } = stringBuilder;
+        public INamedTypeSymbol? ReadOnlySpanOfT { get; } = readOnlySpanOfT;
+        public INamedTypeSymbol? SpanOfT { get; } = spanOfT;
+
+        public static DbSymbols? TryCreate(Compilation compilation) {
+            var dbCommand = compilation.GetTypeByMetadataName("System.Data.Common.DbCommand");
+            var iDbCommand = compilation.GetTypeByMetadataName("System.Data.IDbCommand");
+            if (dbCommand is null && iDbCommand is null) {
+                return null;
             }
 
-            foreach (var candidate in current.AllInterfaces) {
-                if (candidate is { Name: "IDbCommand", ContainingNamespace: { Name: "Data", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } }) {
-                    return true;
-                }
-            }
+            return new DbSymbols(
+                dbCommand,
+                iDbCommand,
+                compilation.GetTypeByMetadataName("System.Data.Common.DbCommandBuilder"),
+                compilation.GetTypeByMetadataName("System.Text.StringBuilder"),
+                compilation.GetTypeByMetadataName("System.ReadOnlySpan`1"),
+                compilation.GetTypeByMetadataName("System.Span`1"));
         }
 
-        return type.TypeKind == TypeKind.Interface && type is { Name: "IDbCommand", ContainingNamespace: { Name: "Data", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } };
+        public bool IsDbCommand(ITypeSymbol type) =>
+            (dbCommand is not null && SyntaxFacts.InheritsFrom(type, dbCommand)) ||
+            (iDbCommand is not null && SyntaxFacts.Implements(type, iDbCommand));
     }
 }

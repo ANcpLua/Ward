@@ -633,4 +633,60 @@ public sealed class ImmutableCollectionEqualityTests(TestContext testContext) {
         var diagnostics = await compilation.WithAnalyzers(Compiler.Analyzers).GetAnalyzerDiagnosticsAsync(testContext.CancellationToken);
         Assert.IsEmpty(diagnostics.Where(static diagnostic => diagnostic.Id is "AD0001" or "WD6001" or "WD6002"), string.Join('\n', diagnostics));
     }
+
+    [TestMethod]
+    public async Task ExplicitUpcasts_GenericConstraints_SetCovariance_ValueTuple_AndExplicitInterfaceEquals() {
+        const string source = """
+            using System;
+            using System.Collections.Generic;
+            using System.Collections.Immutable;
+
+            public static class DeepCases {
+                public static bool CastObjMethod(ImmutableList<int> a, ImmutableList<int> b) => a.Equals((object)b);
+                public static bool CastObjOp(ImmutableList<int> a, ImmutableList<int> b) => a == (object)b;
+                public static bool CastObjReceiver(ImmutableList<int> a, ImmutableList<int> b) => ((object)a).Equals(b);
+                public static bool CastValueType(ImmutableArray<int> a, ImmutableArray<int> b) => ((ValueType)a).Equals(b);
+                public static bool NarrowCast(object o, ImmutableList<int> b) => ((ImmutableList<int>)o) == b;
+                public static bool AsCast(object o, ImmutableList<int> b) => (o as ImmutableList<int>) == b;
+
+                public static bool GenericOp<T>(T a, T b) where T : class, IImmutableList<int> => a == b;
+                public static bool GenericEquals<T>(T a, T b) where T : class, IImmutableList<int> => a.Equals(b);
+                public static bool GenericComparer<T>(T a, T b) where T : IImmutableList<int> => EqualityComparer<T>.Default.Equals(a, b);
+
+                // Forward covariance compiles with SetEquals; reverse covariance against a broader set uses the broader set.
+                public static bool SetForwardCovariant(ImmutableHashSet<object> set, ImmutableList<string> list) => set.Equals(list);
+                public static bool SetVsBroaderSet(ImmutableHashSet<string> narrow, ImmutableHashSet<object> broad) => narrow.Equals(broad);
+                // Reverse covariance against a non-set (ImmutableHashSet<string>.SetEquals(ImmutableList<object>)) does not compile (CS1503).
+                public static bool SetReverseCovariantSilent(ImmutableHashSet<string> set, ImmutableList<object> list) => set.Equals(list);
+                // Empty initializer `new ImmutableArray<int>() { }` checks IsDefault just like `default`.
+                public static bool EmptyInitializerDefaultSilent(ImmutableArray<int> a) => a == new ImmutableArray<int>() { };
+            }
+
+            public sealed record GenericBox<T>(T Items) where T : IImmutableList<int>;
+            public sealed record TupleBatch((ImmutableArray<int> Ids, string Tag) Payload);
+            public sealed record ExplicitValueTupleBatch(ValueTuple<ImmutableArray<int>, string> Payload);
+            public readonly record struct ExplicitInterfaceOnly(ImmutableArray<byte> Bytes) : IEquatable<ExplicitInterfaceOnly> {
+                bool IEquatable<ExplicitInterfaceOnly>.Equals(ExplicitInterfaceOnly other) => Bytes.Length == other.Bytes.Length;
+            }
+            public record BaseRec(int Id);
+            public sealed record CapturedCtorParam(int Id, ImmutableArray<int> items) : BaseRec(Id) {
+                public int Count => items.Length;
+            }
+            """;
+
+        var findings = await Compiler.FindingsAsync(source, testContext.CancellationToken);
+
+        var wd6001 = findings.Only("WD6001");
+        Assert.HasCount(11, wd6001, string.Join('\n', wd6001));
+        Assert.DoesNotContain(static f => f.Location.GetLineSpan().StartLinePosition.Line >= 22, wd6001);
+
+        var wd6002 = findings.Only("WD6002");
+        Assert.HasCount(5, wd6002, string.Join('\n', wd6002));
+        Assert.Contains("GenericBox", wd6002[0].GetMessage(CultureInfo.InvariantCulture));
+        Assert.Contains("TupleBatch", wd6002[1].GetMessage(CultureInfo.InvariantCulture));
+        Assert.Contains("ExplicitValueTupleBatch", wd6002[2].GetMessage(CultureInfo.InvariantCulture));
+        Assert.Contains("ExplicitInterfaceOnly", wd6002[3].GetMessage(CultureInfo.InvariantCulture));
+        Assert.Contains("compares 'items'", wd6002[4].GetMessage(CultureInfo.InvariantCulture));
+        Assert.DoesNotContain("<items>P", wd6002[4].GetMessage(CultureInfo.InvariantCulture));
+    }
 }

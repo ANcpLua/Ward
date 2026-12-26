@@ -30,7 +30,14 @@ internal static partial class Fixes {
         var whole = token.Parent!.FirstAncestorOrSelf<SyntaxNode>(static node => node is InvocationExpressionSyntax || node is MemberAccessExpressionSyntax { Name.Identifier.Text: "Result" })!;
         List<TextChange> changes = [new(whole.Span, whole.Parent is ExpressionStatementSyntax or ArrowExpressionClauseSyntax or LambdaExpressionSyntax ? replacement : $"({replacement})")];
         if (message.Contains("make the lambda async")) {
-            changes.Insert(0, new TextChange(new TextSpan(whole.FirstAncestorOrSelf<AnonymousFunctionExpressionSyntax>()!.SpanStart, 0), "async "));
+            var lambda = whole.FirstAncestorOrSelf<AnonymousFunctionExpressionSyntax>()!;
+            var staticModifier = lambda.Modifiers.FirstOrDefault(static modifier => modifier.IsKind(SyntaxKind.StaticKeyword));
+            var (insertAt, inserted) = staticModifier.IsKind(SyntaxKind.StaticKeyword)
+                ? (staticModifier.Span.End, " async")
+                : lambda is LambdaExpressionSyntax { AttributeLists.Count: > 0 } attributed
+                    ? (attributed.AttributeLists[^1].Span.End, " async")
+                    : (lambda.SpanStart, "async ");
+            changes.Insert(0, new TextChange(new TextSpan(insertAt, 0), inserted));
         }
 
         return Compiler.Edit(source, changes);

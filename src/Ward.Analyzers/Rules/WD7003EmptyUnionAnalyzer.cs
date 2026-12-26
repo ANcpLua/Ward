@@ -30,14 +30,25 @@ public sealed class WD7003EmptyUnionAnalyzer : WardAnalyzer {
     }
 
     // `union Reading(double, string?)` or `union Reading(double, int?)`: null is one of its cases, and the compiler asks each switch for it.
-    private static bool HasNullCase(INamedTypeSymbol union) => union.InstanceConstructors.Any(static constructor =>
-        constructor.Parameters.Length == 1 &&
-        (constructor.Parameters[0].NullableAnnotation is NullableAnnotation.Annotated ||
-         constructor.Parameters[0].Type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T));
+    // Note: Roslyn's `UnionCaseTypes` drops `NullableAnnotation` on reference cases like `string?`, whereas the compiler-generated
+    // 1-parameter case constructors preserve it; filtering out user-written constructors prevents extra ctors from masking empty unions.
+    private static bool HasNullCase(INamedTypeSymbol union) {
+        foreach (var constructor in union.InstanceConstructors) {
+            if (constructor.Parameters.Length == 1 &&
+                (constructor.IsImplicitlyDeclared || UnionCases.HasCompilerGeneratedAttribute(constructor)) &&
+                (constructor.Parameters[0].NullableAnnotation is NullableAnnotation.Annotated ||
+                 constructor.Parameters[0].Type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     // `value = default; return false;` in a Try method: the caller is told not to read it.
     private static bool IsUnusedOutput(IOperation value) {
         var current = value;
+        List<int>? tuplePath = null;
         while (current.Parent is { } parent) {
             if (parent is IConversionOperation or ISwitchExpressionArmOperation) {
                 current = parent;
@@ -45,13 +56,46 @@ public sealed class WD7003EmptyUnionAnalyzer : WardAnalyzer {
                 current = parent;
             } else if (parent is ISwitchExpressionOperation switchExpr && switchExpr.Value != current) {
                 current = parent;
+            } else if (parent is ITupleOperation tuple) {
+                var index = -1;
+                for (var i = 0; i < tuple.Elements.Length; i++) {
+                    if (tuple.Elements[i] == current) {
+                        index = i;
+                        break;
+                    }
+                }
+
+                if (index < 0) {
+                    return false;
+                }
+
+                (tuplePath ??= []).Add(index);
+                current = tuple;
             } else {
                 break;
             }
         }
 
-        return current.Parent is ISimpleAssignmentOperation assignment &&
-               assignment.Value == current &&
-               assignment.Target is IParameterReferenceOperation { Parameter.RefKind: RefKind.Out };
+        if (tuplePath is null) {
+            return current.Parent is ISimpleAssignmentOperation assignment &&
+                   assignment.Value == current &&
+                   assignment.Target is IParameterReferenceOperation { Parameter.RefKind: RefKind.Out };
+        }
+
+        if (current.Parent is not IDeconstructionAssignmentOperation deconstruct || deconstruct.Value != current) {
+            return false;
+        }
+
+        var target = deconstruct.Target;
+        for (var i = tuplePath.Count - 1; i >= 0; i--) {
+            var index = tuplePath[i];
+            if (target is not ITupleOperation targetTuple || index >= targetTuple.Elements.Length) {
+                return false;
+            }
+
+            target = targetTuple.Elements[index];
+        }
+
+        return target is IParameterReferenceOperation { Parameter.RefKind: RefKind.Out };
     }
 }

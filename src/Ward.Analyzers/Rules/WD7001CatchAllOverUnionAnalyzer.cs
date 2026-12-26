@@ -20,20 +20,33 @@ public sealed class WD7001CatchAllOverUnionAnalyzer : WardAnalyzer {
             return;
         }
 
-        var unguarded = expression.Arms.Where(static arm => arm.Guard is null).ToList();
-        var before = new List<IPatternOperation>();
+        var arms = expression.Arms;
         // A guarded arm leaves the compiler asking for one that takes the rest.
-        for (var i = 0; i < unguarded.Count; i++) {
-            var arm = unguarded[i];
-            if (union.TakesNewCase(arm.Pattern) is Takes.Always) {
-                var laterTakesNull = unguarded.Skip(i + 1).Any(later => union.TakesNull(later.Pattern) is Takes.Always);
-                var nullCounts = (union.CanBeEmpty || MayBeNull(expression.Value)) && !laterTakesNull;
-                context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7001, arm.Pattern.Syntax.GetLocation(),
-                    union.Name, Advice(union, expression.Value, arm.Pattern, before, nullCounts)));
-                return; // A new case never gets past this arm.
+        for (var i = 0; i < arms.Length; i++) {
+            var arm = arms[i];
+            if (arm.Guard is not null || union.TakesNewCase(arm.Pattern) is not Takes.Always) {
+                continue;
             }
 
-            before.Add(arm.Pattern);
+            var before = new List<IPatternOperation>(i);
+            for (var j = 0; j < i; j++) {
+                if (arms[j].Guard is null) {
+                    before.Add(arms[j].Pattern);
+                }
+            }
+
+            var laterTakesNull = false;
+            for (var j = i + 1; j < arms.Length; j++) {
+                if (arms[j].Guard is null && union.TakesNull(arms[j].Pattern) is Takes.Always) {
+                    laterTakesNull = true;
+                    break;
+                }
+            }
+
+            var nullCounts = (union.CanBeEmpty || MayBeNull(expression.Value)) && !laterTakesNull;
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7001, arm.Pattern.Syntax.GetLocation(),
+                union.Name, Advice(union, expression.Value, arm.Pattern, before, nullCounts)));
+            return; // A new case never gets past this arm.
         }
     }
 
@@ -43,15 +56,39 @@ public sealed class WD7001CatchAllOverUnionAnalyzer : WardAnalyzer {
             return;
         }
 
-        foreach (var clause in statement.Cases.SelectMany(static section => section.Clauses).Where(union.IsCatchAll)) {
-            List<IPatternOperation> others = [
-                .. statement.Cases.SelectMany(static other => other.Clauses).OfType<IPatternCaseClauseOperation>()
-                    .Where(other => other.Guard is null && other != clause).Select(static other => other.Pattern),
-            ];
+        List<ICaseClauseOperation>? catchAlls = null;
+        List<IPatternCaseClauseOperation>? unguardedPatterns = null;
+        foreach (var section in statement.Cases) {
+            foreach (var clause in section.Clauses) {
+                if (union.IsCatchAll(clause)) {
+                    (catchAlls ??= []).Add(clause);
+                }
+
+                if (clause is IPatternCaseClauseOperation { Guard: null } label) {
+                    (unguardedPatterns ??= []).Add(label);
+                }
+            }
+        }
+
+        if (catchAlls is null) {
+            return;
+        }
+
+        // Reference types and unions that can be empty need `null` in statements so the compiler sees no path past the switch;
+        // non-nullable custom [Union] structs (like Fprog.Option<T>) cannot be null.
+        var nullCounts = union.CanBeEmpty || !union.IsValueType || MayBeNull(statement.Value);
+        var others = new List<IPatternOperation>(unguardedPatterns?.Count ?? 0);
+        foreach (var clause in catchAlls) {
+            others.Clear();
+            if (unguardedPatterns is not null) {
+                foreach (var label in unguardedPatterns) {
+                    if (label != clause) {
+                        others.Add(label.Pattern);
+                    }
+                }
+            }
+
             var pattern = (clause as IPatternCaseClauseOperation)?.Pattern;
-            // Reference types and unions that can be empty need `null` in statements so the compiler sees no path past the switch;
-            // non-nullable custom [Union] structs (like Fprog.Option<T>) cannot be null.
-            var nullCounts = union.CanBeEmpty || !union.IsValueType || MayBeNull(statement.Value);
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7001,
                 pattern?.Syntax.GetLocation() ?? ((DefaultSwitchLabelSyntax)clause.Syntax).Keyword.GetLocation(),
                 union.Name, Advice(union, statement.Value, pattern, others, nullCounts)));
@@ -65,22 +102,38 @@ public sealed class WD7001CatchAllOverUnionAnalyzer : WardAnalyzer {
         var partly = new List<string>();
         foreach (var @case in union.Leaves) {
             var takes = catchAll is null ? Takes.Always : union.TakesCase(catchAll, @case);
-            var taken = others.Select(other => union.TakesCase(other, @case)).ToList();
-            if (takes is Takes.Never || taken.Contains(Takes.Always)) {
+            if (takes is Takes.Never) {
                 continue;
             }
 
-            (takes is Takes.Always && !taken.Contains(Takes.Sometimes) ? whole : partly).Add(UnionCases.Spell(@case, value));
+            var fullyTaken = false;
+            var partlyTaken = false;
+            foreach (var other in others) {
+                var otherTakes = union.TakesCase(other, @case);
+                if (otherTakes is Takes.Always) {
+                    fullyTaken = true;
+                    break;
+                }
+
+                if (otherTakes is Takes.Sometimes) {
+                    partlyTaken = true;
+                }
+            }
+
+            if (fullyTaken) {
+                continue;
+            }
+
+            (takes is Takes.Always && !partlyTaken ? whole : partly).Add(UnionCases.Spell(@case, value));
         }
 
-        if (nullCounts && (catchAll is null || union.TakesNull(catchAll) is Takes.Always) &&
-            others.TrueForAll(other => union.TakesNull(other) is not Takes.Always)) {
+        if (nullCounts && (catchAll is null || union.TakesNull(catchAll) is Takes.Always) && !AnyTakesNull(union, others)) {
             whole.Add("null");
         }
 
         var cases = string.Join(" or ", whole);
-        if (cases.Length > 0 && catchAll?.Syntax.DescendantNodesAndSelf().OfType<SingleVariableDesignationSyntax>().Any() is true) {
-            var rhs = SyntaxFacts.OneLine(catchAll.Syntax);
+        if (cases.Length > 0 && catchAll is not null && HasVariableDesignation(catchAll.Syntax)) {
+            var rhs = FormatPattern(catchAll.Syntax);
             if (catchAll is IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or }) {
                 rhs = $"({rhs})";
             }
@@ -96,6 +149,35 @@ public sealed class WD7001CatchAllOverUnionAnalyzer : WardAnalyzer {
             (false, false) => "each case is named already, so delete it",
         };
         return union.IsReadFromValue ? $"switch on the union itself and not on its Value, and {advice}" : advice;
+    }
+
+    private static bool AnyTakesNull(UnionCases union, List<IPatternOperation> others) {
+        foreach (var other in others) {
+            if (union.TakesNull(other) is Takes.Always) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasVariableDesignation(SyntaxNode syntax) {
+        foreach (var node in syntax.DescendantNodesAndSelf()) {
+            if (node is SingleVariableDesignationSyntax) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Strip single-line and block comments before collapsing newlines so a `// ...` inside the pattern cannot comment out its tail.
+    private static string FormatPattern(SyntaxNode syntax) {
+        var stripped = syntax.ReplaceTrivia(
+            syntax.DescendantTrivia().Where(static trivia =>
+                trivia.IsKind(SyntaxKind.SingleLineCommentTrivia) || trivia.IsKind(SyntaxKind.MultiLineCommentTrivia)),
+            static (_, _) => SyntaxFactory.Space);
+        return SyntaxFacts.OneLine(stripped);
     }
 
     private static bool MayBeNull(IOperation value) =>

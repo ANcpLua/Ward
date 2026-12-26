@@ -19,18 +19,37 @@ public sealed class WD7002ForgottenUnionCaseAnalyzer : WardAnalyzer {
             return;
         }
 
-        var clauses = statement.Cases.SelectMany(static section => section.Clauses).ToList();
-        if (clauses.Exists(union.IsCatchAll)) {
-            return;
+        foreach (var section in statement.Cases) {
+            foreach (var clause in section.Clauses) {
+                if (union.IsCatchAll(clause)) {
+                    return;
+                }
+            }
         }
 
         // A label that takes only some values of a case, or asks a guard first, shows that the case was thought of.
-        var forgotten = union.Leaves
-            .Where(@case => clauses.OfType<IPatternCaseClauseOperation>().All(label => !union.Names(label, @case)))
-            .Select(@case => UnionCases.Spell(@case, statement)).ToList();
-        if (forgotten.Count > 0) {
+        List<string>? forgotten = null;
+        foreach (var @case in union.Leaves) {
+            if (!IsNamedByAnyLabel(statement, union, @case)) {
+                (forgotten ??= []).Add(UnionCases.Spell(@case, statement));
+            }
+        }
+
+        if (forgotten is not null) {
             context.ReportDiagnostic(Diagnostic.Create(
                 Descriptors.WD7002, syntax.SwitchKeyword.GetLocation(), union.Name, string.Join(", ", forgotten)));
         }
+    }
+
+    private static bool IsNamedByAnyLabel(ISwitchOperation statement, UnionCases union, ITypeSymbol @case) {
+        foreach (var section in statement.Cases) {
+            foreach (var clause in section.Clauses) {
+                if (clause is IPatternCaseClauseOperation label && union.Names(label, @case)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 }

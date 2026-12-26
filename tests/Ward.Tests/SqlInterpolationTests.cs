@@ -362,4 +362,83 @@ public sealed class SqlInterpolationTests(TestContext testContext) {
 
         Assert.IsEmpty(findings.Where(static finding => finding.Id is "WD5001" or "WD5002"));
     }
+
+    [TestMethod]
+    public async Task LexerEdgeCases_ConcatNames_ConstantOpenQuote_Comments_Functions_Subquery_AndModernCSharp() {
+        const string source = """
+            using System;
+            using System.Data.Common;
+            using System.Text;
+
+            public readonly struct BadString(int n) {
+                public static implicit operator string(BadString _) => Console.ReadLine() ?? "";
+            }
+
+            public static class SqlDeepAudit {
+                private static readonly string? NullableTable = "users";
+                private const string OpenWhere = "WHERE name = '";
+                private static string QuoteIdentifier(string name) => "\"" + name.Replace("\"", "\"\"") + "\"";
+
+                public static void ValueCases(DbCommand cmd, string name, string hi, ReadOnlySpan<char> span, StringBuilder sb, char? ch) {
+                    // Constant hole opens a single-quoted literal before QuoteIdentifier -> must still report WD5001.
+                    cmd.CommandText = $"SELECT * FROM t {OpenWhere}{QuoteIdentifier(name)}'";
+                    // Quote-parity escapes/quotes/nested comments before single-quoted QuoteIdentifier -> WD5001.
+                    cmd.CommandText = $"SELECT * FROM users WHERE note = E'it\\'s' AND name = '{QuoteIdentifier(name)}'";
+                    cmd.CommandText = $"SELECT * FROM users WHERE note = E'it''s \\'x\\'' AND name = '{QuoteIdentifier(name)}'";
+                    cmd.CommandText = $"SELECT $$it's$$ FROM users WHERE name = '{QuoteIdentifier(name)}'";
+                    cmd.CommandText = $"SELECT $tag$don't$tag$ FROM users WHERE name = '{QuoteIdentifier(name)}'";
+                    cmd.CommandText = $"SELECT * FROM `don't` WHERE name = '{QuoteIdentifier(name)}'";
+                    cmd.CommandText = $"SELECT * FROM [don't] WHERE name = '{QuoteIdentifier(name)}'";
+                    cmd.CommandText = $"/* /* nested */ don't */ SELECT * FROM users WHERE name = '{QuoteIdentifier(name)}'";
+                    // Semicolon inside a comment must not turn UPDATE ... SET into a SET statement.
+                    cmd.CommandText = $"UPDATE users -- reset;\nSET name = {name}";
+                    // Nested function calls inside VALUES / IN and comments before `(` keep ValueList active.
+                    cmd.CommandText = $"INSERT INTO t (a) VALUES (COALESCE(a, {name}))";
+                    cmd.CommandText = $"SELECT * FROM t WHERE id IN (LOWER({name}))";
+                    cmd.CommandText = $"SELECT * FROM t WHERE id IN /* c */ ({name})";
+                    cmd.CommandText = $"INSERT INTO t (a, b) VALUES (1, 'a'), /* c */ (2, {name})";
+                    // Multi-token and quoted BETWEEN bounds.
+                    cmd.CommandText = $"SELECT * FROM t WHERE d BETWEEN DATE '2020-01-01' AND {hi}";
+                    cmd.CommandText = $"SELECT * FROM t WHERE x BETWEEN (1 + 2) AND {hi}";
+                    cmd.CommandText = $"SELECT * FROM t WHERE x BETWEEN E'it\\'s' AND {hi}";
+                    cmd.CommandText = $"SELECT * FROM t WHERE x BETWEEN $$a, b$$ AND {hi}";
+                    cmd.CommandText = $"SELECT * FROM t WHERE x BETWEEN \"AND\" AND {hi}";
+                    // ??=, @CommandText, as string, ReadOnlySpan<char>, StringBuilder, char?, user-defined conversion.
+                    cmd.CommandText ??= $"SELECT * FROM t WHERE name = '{name}'";
+                    cmd.@CommandText = $"SELECT * FROM t WHERE name = '{name}'";
+                    cmd.CommandText = $"SELECT * FROM t WHERE name = '{name}'" as string;
+                    cmd.CommandText = $"SELECT * FROM t WHERE name = '{span}'";
+                    cmd.CommandText = $"SELECT * FROM t WHERE name = '{sb}'";
+                    cmd.CommandText = $"SELECT * FROM t WHERE c = '{ch}'";
+                    cmd.CommandText = $"SELECT * FROM t WHERE name = '{(string)new BadString(1)}'";
+                }
+
+                public static void NameCases(DbCommand cmd, string table, string schema, string col) {
+                    // `+` after SQL text reports WD5002 (unlike `table + " LIMIT 1"` which has no SQL before `table`).
+                    cmd.CommandText = "SELECT * FROM " + table;
+                    cmd.CommandText = "SELECT * FROM " + (string)new BadString(1);
+                    cmd.CommandText = "SET search_path = " + schema;
+                    cmd.CommandText = "SELECT " + col + " FROM users";
+                    // Comments before SET, quoted SET identifiers, and multi-word PG SET stay WD5002.
+                    cmd.CommandText = $"/* tenant */ SET search_path = {schema}";
+                    cmd.CommandText = $"-- tenant\nSET search_path = {schema}";
+                    cmd.CommandText = $"SET \"search_path\" = {schema}";
+                    cmd.CommandText = $"SET TIME ZONE = {schema}";
+                    // Subquery inside IN (...) is NOT a value list -> column name is WD5002.
+                    cmd.CommandText = $"SELECT * FROM u WHERE id IN (SELECT a, {col} FROM t)";
+                    // Boolean AND after a completed BETWEEN ... AND is not a BETWEEN upper bound.
+                    cmd.CommandText = $"SELECT * FROM t WHERE a BETWEEN 1 AND 2 AND {col}";
+                }
+
+                public static void FixedCoalesce(DbCommand cmd) {
+                    cmd.CommandText = $"SELECT id FROM {NullableTable ?? "users"}";
+                }
+            }
+            """;
+
+        var findings = await Compiler.FindingsAsync(source, testContext.CancellationToken);
+
+        Assert.HasCount(25, findings.Only("WD5001"), string.Join('\n', findings.Only("WD5001")));
+        Assert.HasCount(10, findings.Only("WD5002"), string.Join('\n', findings.Only("WD5002")));
+    }
 }

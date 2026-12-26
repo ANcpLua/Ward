@@ -215,12 +215,12 @@ public sealed class FuzzTests(TestContext testContext) {
 /// <summary>Changes C# the way a hurried editor would: parts moved between files, doubled, dropped or cut off.</summary>
 internal sealed class CodeMutator(Random random, IReadOnlyList<string> seeds) {
     private static readonly string[] s_tokens = [
-        "async ", "await ", "static ", "unsafe ", "partial ", "ref ", "out ", "?", "!", "?.", "??", "=> ", ";", "{", "}", "(", ")", "[", "]", ",", ".", "=", "==", "\"", "\"\"\"", "$\"{", "'",
+        "async ", "await ", "static ", "unsafe ", "partial ", "ref ", "out ", "in ", "ref struct ", "?", "!", "?.", "??", "??=", "=> ", ";", "{", "}", "(", ")", "[", "]", ",", ".", "=", "==", "\"", "\"\"\"", "$\"{", "'",
         "default", "null", "_", "var ", "new()", "throw ", "return ", "is ", "not ", "or ", "and ", "when true ", "switch { }", "lock (x) { }", "using ", "try { } catch { }",
-        ".Result", ".Wait()", ".GetAwaiter().GetResult()", "union U(int, string);", "closed ", "record ", "\n#pragma warning disable\n", "\n#pragma warning restore CA1\n", "\n#if X\n", "\n#endif\n", "/*", "//", "\0", "\ud800", "\n",
+        ".Result", ".Wait()", ".GetAwaiter().GetResult()", "union U(int, string);", "closed ", "record ", "\n#pragma warning disable\n", "\n#pragma warning restore CA1\n", "\n#if X\n", "\n#endif\n", "/* */ ", "// c\n", "\0", "\ud800", "\n",
     ];
 
-    private static readonly string[] s_wraps = ["({0})", "({0})!", "await {0}", "(object){0}", "{0}?.ToString()", "() => {0}", "{0} ?? {0}", "true ? {0} : {0}", "{0} is not null", "checked({0})", "[{0}]", "{0} switch {{ _ => 1 }}"];
+    private static readonly string[] s_wraps = ["({0})", "{0}!", "({0})!", "await {0}", "(object){0}", "{0}?.ToString()", "() => {0}", "{0} ?? {0}", "true ? {0} : {0}", "{0} is not null", "checked({0})", "[{0}]", "{0} switch {{ _ => 1 }}"];
 
     private static readonly string[] s_blocks = [
         "lock (new object()) {{ {0} }}", "unsafe {{ {0} }}", "try {{ {0} }} catch (System.Exception) {{ throw; }}", "if (System.Environment.HasShutdownStarted) {{ {0} }}",
