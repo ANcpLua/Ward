@@ -1,0 +1,98 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace Ward.Cli.Core;
+
+internal sealed record ScaffoldRequest(string Name, int Band);
+
+internal sealed record ScaffoldResult(string Id, string UpdatedCatalog, string AnalyzerSource, string Output);
+
+internal static partial class ScaffoldCore {
+    public const string Marker = "        // `ward new` inserts a rule above this line.";
+
+    [GeneratedRegex("^[A-Z][A-Za-z0-9]+$", RegexOptions.CultureInvariant)]
+    private static partial Regex PascalCase();
+
+    public static (ScaffoldRequest? Request, string? Error) ParseArgs(ImmutableArray<string> args) {
+        if (args is not [var name, ..] || !PascalCase().IsMatch(name)) {
+            return (null,
+                "ward new: give a PascalCase name, such as `ward new ResultIgnoredInLoop --band 1`.\n"
+                + "Bands: 1 failures and results, 2 async, 3 hidden state, 4 hiding problems from tools, 5 security, 6 equality, 7 unions.\n");
+        }
+
+        var band = 1;
+        var at = args.IndexOf("--band");
+        if (at >= 0) {
+            if (at + 1 >= args.Length
+                || !int.TryParse(args[at + 1], NumberStyles.Integer, CultureInfo.InvariantCulture, out band)
+                || band is < 1 or > 9) {
+                return (null, "ward new: --band takes a digit from 1 to 9.\n");
+            }
+        }
+
+        return (new ScaffoldRequest(name, band), null);
+    }
+
+    public static string NextRuleId(int band) {
+        var used = Catalog.Rules.Select(static rule => rule.Id).ToImmutableHashSet(StringComparer.Ordinal);
+        var number = band * 1000 + 1;
+        while (used.Contains(string.Create(CultureInfo.InvariantCulture, $"WD{number}"))) {
+            number++;
+        }
+
+        return string.Create(CultureInfo.InvariantCulture, $"WD{number}");
+    }
+
+    public static (ScaffoldResult? Result, string? Error) Build(string catalogContent, ScaffoldRequest request) {
+        if (!catalogContent.Contains(Marker, StringComparison.Ordinal)) {
+            return (null, "ward new: the insert marker is missing from src/Ward.Cli/Catalog.cs.\n");
+        }
+
+        var id = NextRuleId(request.Band);
+        var entry = $$""""
+                    new(
+                        Id: "{{id}}",
+                        OldId: "",
+                        Name: "{{request.Name}}",
+                        Category: "TODO",
+                        Level: Level.Warning,
+                        Title: "TODO imperative title without a period",
+                        Message: "TODO one sentence without a period, '{0}' filled by the analyzer",
+                        Catches: "TODO exactly what is reported.",
+                        Why: "TODO why it matters when an agent writes the code.",
+                        Bad: """
+                             TODO
+                             """,
+                        Good: """
+                              TODO
+                              """,
+                        Fix: ["TODO the usual edit."],
+                        Silent: "TODO what it leaves alone."),
+
+            """";
+        var updatedCatalog = catalogContent.Replace(Marker, entry + Marker, StringComparison.Ordinal);
+        var analyzerSource = $$"""
+            namespace Ward.Rules;
+
+            [DiagnosticAnalyzer(LanguageNames.CSharp)]
+            public sealed class {{id}}{{request.Name}}Analyzer : WardAnalyzer {
+                public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Descriptors.{{id}}];
+
+                protected override void Register(AnalysisContext context) =>
+                    context.RegisterSyntaxNodeAction(Analyze, SyntaxKind.InvocationExpression);
+
+                private static void Analyze(SyntaxNodeAnalysisContext context) {
+                    // TODO: find the code, then
+                    // context.ReportDiagnostic(Diagnostic.Create(Descriptors.{{id}}, location, arg0));
+                }
+            }
+
+            """;
+        var output = $"ward new: {id} {request.Name}\n"
+            + "  src/Ward.Cli/Catalog.cs                      entry to fill in (every TODO)\n"
+            + $"  src/Ward.Analyzers/Rules/{id}{request.Name}Analyzer.cs  analyzer skeleton\n"
+            + "Next: fill the entry, `dotnet run --project src/Ward.Cli -- gen`, write the analyzer, build, try it on real code.\n";
+        return (new ScaffoldResult(id, updatedCatalog, analyzerSource, output), null);
+    }
+}

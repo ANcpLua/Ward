@@ -44,10 +44,8 @@ internal sealed class UnionCases {
             return null;
         }
 
-        var leaves = ImmutableArray.CreateBuilder<ITypeSymbol>();
-        var all = ImmutableArray.CreateBuilder<ITypeSymbol>();
-        Add(direct, leaves, all, cancellationToken);
-        return new UnionCases(compilation, named, leaves.ToImmutable(), all.ToImmutable(), holder is not null);
+        var (leaves, all) = CollectCases(direct, cancellationToken);
+        return new UnionCases(compilation, named, leaves, all, holder is not null);
     }
 
     private static ImmutableArray<ITypeSymbol>? DirectCases(INamedTypeSymbol type, CancellationToken cancellationToken) {
@@ -63,20 +61,33 @@ internal sealed class UnionCases {
         return derived.IsComplete ? [.. derived.ClosedDerivedTypes] : null;
     }
 
-    private static void Add(ImmutableArray<ITypeSymbol> cases, ImmutableArray<ITypeSymbol>.Builder leaves,
-        ImmutableArray<ITypeSymbol>.Builder all, CancellationToken cancellationToken) {
-        foreach (var @case in cases) {
+    private static (ImmutableArray<ITypeSymbol> Leaves, ImmutableArray<ITypeSymbol> All) CollectCases(
+        ImmutableArray<ITypeSymbol> rootCases, CancellationToken cancellationToken) {
+        var leaves = ImmutableArray.CreateBuilder<ITypeSymbol>();
+        var all = ImmutableArray.CreateBuilder<ITypeSymbol>();
+        var stack = new Stack<ITypeSymbol>(rootCases.Length);
+        for (var i = rootCases.Length - 1; i >= 0; i--) {
+            stack.Push(rootCases[i]);
+        }
+
+        while (stack.Count > 0) {
+            var @case = stack.Pop();
             if (all.Contains(@case, SymbolEqualityComparer.Default)) {
                 continue;
             }
 
             all.Add(@case);
             if (@case is INamedTypeSymbol { IsUnion: false } closed && DirectCases(closed, cancellationToken) is { } nested) {
-                Add(nested, leaves, all, cancellationToken);
+                for (var i = nested.Length - 1; i >= 0; i--) {
+                    stack.Push(nested[i]);
+                }
             }
-            else
+            else {
                 leaves.Add(@case);
+            }
         }
+
+        return (leaves.ToImmutable(), all.ToImmutable());
     }
 
     /// <summary>What the pattern does with a case that did not exist when it was written.</summary>

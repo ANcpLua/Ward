@@ -1,10 +1,11 @@
-using System.Reflection;
+using System.Collections.Immutable;
+using System.Diagnostics;
 using System.Text;
-using System.Text.RegularExpressions;
+using Ward.Cli.Core;
 
 namespace Ward.Cli;
 
-internal static partial class Program {
+internal static class Program {
     private const string Usage = """
         ward: the rules of the ANcpLua.Ward analyzers, for the agent that writes the code.
 
@@ -33,7 +34,7 @@ internal static partial class Program {
         them, 5 build succeeded but Ward ran on no project (no WD0000 line).
         """;
 
-    public static int Main(string[] args) {
+    public static async Task<int> Main(string[] args) {
         Console.OutputEncoding = new UTF8Encoding(false);
         if (args.Length == 0) {
             Console.Out.Write(Usage);
@@ -48,7 +49,7 @@ internal static partial class Program {
             "brief" => Brief(),
             "explain" or "show" => Explain(rest),
             "why" => Why(rest),
-            "check" => Check(rest),
+            "check" => await CheckAsync(rest),
             "gen" => Generator.Run(rest),
             "new" => Scaffold.Run(rest),
             _ => Unknown(args[0]),
@@ -66,19 +67,16 @@ internal static partial class Program {
     }
 
     private static int Version() {
-        var version = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
+        var version = typeof(Program).Assembly
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), inherit: false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
+            .FirstOrDefault()?.InformationalVersion ?? "unknown";
         Console.WriteLine($"ward {version} ({Catalog.Rules.Length} rules)");
         return 0;
     }
 
     private static int Rules() {
-        foreach (var rule in Catalog.Rules) {
-            var old = rule.OldId.Length > 0 ? $"  [ANcpLua.Analyzers {rule.OldId}]" : "";
-            Console.WriteLine($"{rule.Id}  {Text.Level(rule.Level),-7}  {rule.Title}{old}");
-        }
-
-        Console.WriteLine();
-        Console.WriteLine("`ward explain <ID>` for one rule; `ward brief` for the do/don't list.");
+        Console.Out.Write(Text.RulesList());
         return 0;
     }
 
@@ -88,35 +86,10 @@ internal static partial class Program {
     }
 
     private static int Explain(string[] ids) {
-        if (ids.Length == 0) {
-            Console.Error.WriteLine("ward explain: name a rule, such as `ward explain WD2002` or `ward explain AL1305`.");
-            return 2;
-        }
-
-        var status = 0;
-        for (var i = 0; i < ids.Length; i++) {
-            if (i > 0) {
-                Console.WriteLine();
-            }
-
-            var id = ids[i].Trim().TrimEnd(':', ',');
-            if (Catalog.Find(id) is { } rule) {
-                Console.Out.Write(Text.Explain(rule, id));
-            } else if (Catalog.FindDropped(id) is { } dropped) {
-                Console.WriteLine($"{id.ToUpperInvariant()} is not in Ward: {dropped.Reason}");
-                Console.WriteLine($"Its source is in {Catalog.SourceCommit}. Treat a finding of it as that package's, not Ward's.");
-            } else {
-                Console.Error.WriteLine($"ward explain: no rule '{id}'. `ward rules` lists them.");
-                status = 2;
-            }
-        }
-
-        return status;
+        var result = Text.ExplainAll([.. ids]);
+        WriteOutput(result);
+        return result.ExitCode;
     }
-
-    // A build line: path(line,col): warning WD1001: message [project]
-    [GeneratedRegex(@"^(?<path>.+?)\((?<line>\d+),(?<col>\d+)(?:,\d+,\d+)?\):\s*(?<sev>warning|error)\s+(?<id>[A-Z]{2,}\d{3,5}):\s*(?<msg>.*?)(?:\s+\[(?<project>[^\]]+)\])?\s*$")]
-    private static partial Regex BuildLine();
 
     private static int Why(string[] args) {
         if (args.Contains("--help") || args.Contains("-h")) {
@@ -130,10 +103,7 @@ internal static partial class Program {
             return 2;
         }
 
-        // Lines as arguments, or else stdin. An agent's shell often leaves stdin open without writing to
-        // it, and 0.1.0 read it after the arguments, so `ward why "<line>"` waited there for good (the
-        // 2026-12-11 debunk).
-        var lines = new List<string>();
+        var lines = ImmutableArray.CreateBuilder<string>();
         if (args.Length > 0) {
             lines.AddRange(string.Join(' ', args).Split('\n'));
         } else {
@@ -142,18 +112,14 @@ internal static partial class Program {
             }
         }
 
-        return Report(lines, skipTests) > 0 ? 1 : 0;
+        var allLines = lines.ToImmutable();
+        var projectIsTest = TestProjects.ProbeAll(BuildAnalysis.ExtractProjectPaths(allLines));
+        var report = BuildAnalysis.RenderWhyReport(allLines, Environment.CurrentDirectory, skipTests, rebuilt: false, projectIsTest);
+        Console.Out.Write(report.Output);
+        return report.FindingCount > 0 ? 1 : 0;
     }
 
-    // An assembly name may hold spaces; a project the regex missed would read as "Ward did not run" (exit 5).
-    [GeneratedRegex(@"warning WD0000: Ward ran on (?<project>.+?) \((?<files>\d+) files\)")]
-    private static partial Regex RanLine();
-
-    [GeneratedRegex(@"\[(?<project>[^\]]+\.(?:cs|es|fs|vb)proj)(?:::[^\]]+)?\]\s*$")]
-    private static partial Regex ProjectSuffix();
-
-    /// <summary>`ward check [project or solution] [build options]`: a full build, read by <see cref="Report"/>.</summary>
-    private static int Check(string[] args) {
+    private static async Task<int> CheckAsync(string[] args) {
         if (args.Contains("--help") || args.Contains("-h")) {
             return Help();
         }
@@ -161,161 +127,38 @@ internal static partial class Program {
         var skipTests = args.Contains("--skip-tests");
         args = [.. args.Where(static arg => arg != "--skip-tests")];
 
-        // An incremental build prints no warnings for a project that is up to date, so a second
-        // `dotnet build | ward why` reads as clean. Warnings as errors would stop dependent projects
-        // from building and hide their findings.
         string[] build = ["build", .. args, "--no-incremental", "-c", "Debug", "-p:TreatWarningsAsErrors=false", "-p:WardCheck=true", "-clp:NoSummary", "-nologo"];
         Console.Error.WriteLine($"ward check: dotnet {string.Join(' ', build)}");
-        var start = new System.Diagnostics.ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true };
+        var start = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var argument in build) {
             start.ArgumentList.Add(argument);
         }
 
-        using var process = System.Diagnostics.Process.Start(start)!;
-        var errors = process.StandardError.ReadToEndAsync();
-        var lines = new List<string>();
-        while (process.StandardOutput.ReadLine() is { } line) {
+        using var process = Process.Start(start)
+            ?? throw new InvalidOperationException("Could not start `dotnet` to run `ward check`.");
+        var errorsTask = process.StandardError.ReadToEndAsync();
+        var lines = ImmutableArray.CreateBuilder<string>();
+        while (await process.StandardOutput.ReadLineAsync() is { } line) {
             lines.Add(line);
         }
 
-        process.WaitForExit();
-        lines.AddRange(errors.Result.Split('\n'));
-        var failed = lines.Where(static line => line.Contains(": error ", StringComparison.Ordinal))
-            .Select(static line => line.Trim())
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
-        var projects = failed.Select(static line => ProjectSuffix().Match(line))
-            .Where(static match => match.Success)
-            .Select(static match => Path.GetFileName(match.Groups["project"].Value))
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
-        if (process.ExitCode == 0) {
-            Console.Error.WriteLine("ward check: build succeeded.");
-        } else {
-            Console.Error.WriteLine($"ward check: build FAILED (exit {process.ExitCode}). Projects with errors: {(projects.Count == 0 ? "see the lines below" : string.Join(", ", projects))}. Their code and the code of projects that depend on them was not analyzed.");
-            foreach (var line in failed.Take(10)) {
-                Console.Error.WriteLine($"  {Text.RelativePath(line)}");
-            }
-        }
+        await process.WaitForExitAsync();
+        lines.AddRange((await errorsTask).Split('\n'));
 
-        var ran = lines.Select(static line => RanLine().Match(line))
-            .Where(static match => match.Success)
-            .Select(static match => (Project: match.Groups["project"].Value, Files: int.Parse(match.Groups["files"].Value, System.Globalization.CultureInfo.InvariantCulture)))
-            .Distinct()
-            .ToList();
-        Console.WriteLine(ran.Count == 0
-            ? "Ward did not run: no compiled project reported WD0000, so none references ANcpLua.Ward 0.0.3 or later and nothing was checked (README, \"Use\"). Exit 5."
-            : $"Ward ran on {ran.Count} project(s), {ran.Sum(static entry => entry.Files)} files.");
-        var findings = Report(lines, skipTests, rebuilt: true);
-
-        // Exit 0 says Ward ran and found nothing. Until 0.1.0 a build without the analyzer exited 0 too,
-        // and a script that reads only the exit code took "not checked" for clean (the 2026-12-11 debunk).
-        return (process.ExitCode == 0, findings > 0, ran.Count > 0) switch {
-            (true, false, true) => 0,
-            (true, true, _) => 1,
-            (true, false, false) => 5,
-            (false, false, _) => 3,
-            (false, true, _) => 4,
-        };
+        var allLines = lines.ToImmutable();
+        var projectIsTest = TestProjects.ProbeAll(BuildAnalysis.ExtractProjectPaths(allLines));
+        var summary = BuildAnalysis.SummarizeCheck(allLines, process.ExitCode, Environment.CurrentDirectory, skipTests, projectIsTest);
+        WriteOutput(summary);
+        return summary.ExitCode;
     }
 
-    /// <summary>Prints the findings grouped by rule, source projects first; returns how many it printed.</summary>
-    private static int Report(List<string> lines, bool skipTests, bool rebuilt = false) {
-        // Source projects before test projects, then by path and line number (a text sort put :24 after :237).
-        var findings = new Dictionary<string, SortedSet<(bool Test, string Path, int Line, string Place)>>(StringComparer.Ordinal);
-        var otherIds = new SortedDictionary<string, int>(StringComparer.Ordinal);
-        var skipped = new HashSet<string>(StringComparer.Ordinal);
-        var projects = new Dictionary<string, bool?>(StringComparer.Ordinal);
-        var unknown = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var raw in lines) {
-            var match = BuildLine().Match(raw.Trim());
-            if (!match.Success) {
-                continue;
-            }
-
-            var id = match.Groups["id"].Value;
-            var rule = Catalog.Find(id);
-            if (rule is null) {
-                if (id != "WD0000") {
-                    otherIds[id] = otherIds.GetValueOrDefault(id) + 1;
-                }
-
-                continue;
-            }
-
-            var path = Text.RelativePath(match.Groups["path"].Value);
-            var where = $"{path}:{match.Groups["line"].Value}  {Text.StripHint(match.Groups["msg"].Value)}";
-            bool? isTest = null;
-            if (TestProjects.ProjectPath(match.Groups["project"].Value) is { } project) {
-                if (!projects.TryGetValue(project, out isTest)) {
-                    isTest = TestProjects.IsTestProject(project);
-                    projects[project] = isTest;
-                }
-            }
-
-            if (isTest is null) {
-                unknown.Add(where);
-            }
-
-            var test = isTest == true;
-            if (!findings.TryGetValue(rule.Id, out var set)) {
-                set = [];
-                findings[rule.Id] = set;
-            }
-
-            if (test && skipTests) {
-                skipped.Add(where);
-                continue;
-            }
-
-            set.Add((test, path, int.Parse(match.Groups["line"].Value, System.Globalization.CultureInfo.InvariantCulture), where));
+    private static void WriteOutput(CommandOutput result) {
+        if (result.Error.Length > 0) {
+            Console.Error.Write(result.Error);
         }
 
-        foreach (var key in findings.Where(static pair => pair.Value.Count == 0).Select(static pair => pair.Key).ToList()) {
-            findings.Remove(key);
+        if (result.Output.Length > 0) {
+            Console.Out.Write(result.Output);
         }
-
-        var total = findings.Values.Sum(static set => set.Count);
-        var inTests = findings.Values.Sum(static set => set.Count(static entry => entry.Test));
-        if (total == 0) {
-            Console.WriteLine(rebuilt
-                ? "No Ward findings."
-                : "No Ward findings in the input. An incremental build prints no warnings for a project that is up to date; `ward check` rebuilds.");
-        } else {
-            var split = skipTests ? $"{skipped.Count} in test projects skipped" : $"{total - inTests} in source projects, {inTests} in test projects; --skip-tests hides those";
-            Console.WriteLine($"Ward: {total} finding(s) of {findings.Count} rule(s) ({split}).");
-            Console.WriteLine();
-        }
-
-        if (skipTests && unknown.Count > 0) {
-            Console.WriteLine($"{unknown.Count} finding(s) name no project file Ward could read (the `[...proj]` at the end of a build line), so --skip-tests kept them.");
-            Console.WriteLine();
-        }
-
-        foreach (var rule in Catalog.Rules) {
-            if (!findings.TryGetValue(rule.Id, out var places)) {
-                continue;
-            }
-
-            Console.WriteLine($"{rule.Id} {rule.Title} ({(places.Count == 1 ? "1 place" : $"{places.Count} places")})");
-            foreach (var (_, _, _, place) in places) {
-                Console.WriteLine($"  {place}");
-            }
-
-            Console.WriteLine("  Fix:");
-            for (var i = 0; i < rule.Fix.Length; i++) {
-                Console.WriteLine($"    {i + 1}. {rule.Fix[i]}");
-            }
-
-            Console.WriteLine($"  Leave alone: {rule.Silent}");
-            Console.WriteLine($"  Bad and good code: ward explain {rule.Id}");
-            Console.WriteLine();
-        }
-
-        if (otherIds.Count > 0) {
-            Console.WriteLine("Not Ward's (no fix text here): " + string.Join(", ", otherIds.Select(static p => $"{p.Key} x{p.Value}")));
-        }
-
-        return total;
     }
 }

@@ -1,22 +1,9 @@
-namespace Ward.Cli;
+using System.Collections.Immutable;
 
-/// <summary>Severity a rule has by default; a repository changes it in .editorconfig.</summary>
+namespace Ward.Cli.Core;
+
 internal enum Level { Warning, Error }
 
-/// <summary>
-/// One rule. Everything Ward says about a rule comes from here: the analyzer's descriptor
-/// (src/Ward.Analyzers/Descriptors.g.cs), docs/rules/*.md, docs/rules.md, docs/ward.editorconfig and
-/// the CLI's output. `ward gen` writes the files; the analyzer class only finds the code.
-/// </summary>
-/// <param name="Id">WD + four digits. Bands: 1xxx failures and results, 2xxx async, 3xxx hidden state,
-/// 4xxx hiding a problem from the tools, 5xxx security, 6xxx equality, 7xxx unions.</param>
-/// <param name="OldId">The ANcpLua.Analyzers ID it came from (as of b457a07), or empty for a rule new in Ward.</param>
-/// <param name="Name">PascalCase name; the analyzer class is `{Name}Analyzer` in src/Ward.Analyzers/Rules.</param>
-/// <param name="Message">Descriptor message format; one sentence, no period, `{0}`… filled by the analyzer.</param>
-/// <param name="Catches">What the rule reports, exactly.</param>
-/// <param name="Why">Why it matters when an agent writes the code.</param>
-/// <param name="Fix">The edit, as steps; the first is the usual one.</param>
-/// <param name="Silent">What it does not report, so a fix does not go further than needed.</param>
 internal sealed record Rule(
     string Id,
     string OldId,
@@ -29,19 +16,17 @@ internal sealed record Rule(
     string Why,
     string Bad,
     string Good,
-    string[] Fix,
+    ImmutableArray<string> Fix,
     string Silent);
 
-/// <summary>An ANcpLua.Analyzers rule that did not come along, with the reason.</summary>
-internal sealed record Dropped(string[] OldIds, string Reason);
+internal sealed record Dropped(ImmutableArray<string> OldIds, string Reason);
 
 internal static class Catalog {
-    /// <summary>The ANcpLua.Analyzers commit the migration read (2026-12-11).</summary>
     public const string SourceCommit = "ANcpLua/ANcpLua.Analyzers@b457a07";
 
     public const string Repository = "https://github.com/ANcpLua/Ward";
 
-    public static readonly Rule[] Rules = [
+    public static readonly ImmutableArray<Rule> Rules = [
         new(
             Id: "WD1001",
             OldId: "AL1309",
@@ -540,7 +525,7 @@ internal static class Catalog {
         // `ward new` inserts a rule above this line.
     ];
 
-    public static readonly Dropped[] Dropped = [
+    public static readonly ImmutableArray<Dropped> Dropped = [
         new(["AL1001", "AL1002", "AL1003", "AL1004", "AL1006", "AL1007", "AL1008"],
             "Rare in code agents write, or the compiler has it (CS0020 for an integer constant divided by zero). Span comparison and IXmlSerializable are niche."),
         new(["AL1005", "AL1010", "AL1011", "AL1012", "AL1703"],

@@ -1,4 +1,4 @@
-using Ward.Cli;
+using Ward.Cli.Core;
 
 namespace Ward.Tests;
 

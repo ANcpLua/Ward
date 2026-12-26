@@ -1,36 +1,17 @@
+using System.Collections.Immutable;
 using System.Xml;
 using System.Xml.Linq;
+using Ward.Cli.Core;
 
 namespace Ward.Cli;
 
-/// <summary>
-/// `--skip-tests` decides by the project a finding's build line names, read from its project file: the
-/// MSTest.Sdk project SDK, `IsTestProject` or `IsTestingPlatformApplication` set to true, or a reference
-/// to a test framework package. Until 0.1.0 a path segment with "test" in it counted, which hid
-/// `AttributeStabilityWire.cs` and everything under `src/Contest/` (the 2026-12-11 debunk). Settings that
-/// a Directory.Build.props adds are not read.
-/// </summary>
 internal static class TestProjects {
-    private static readonly HashSet<string> s_frameworkPackages = new(StringComparer.OrdinalIgnoreCase) {
-        "Microsoft.NET.Test.Sdk",
-        "MSTest", "MSTest.TestFramework", "MSTest.TestAdapter",
-        "xunit", "xunit.core", "xunit.v3", "xunit.v3.core", "xunit.v3.mtp-v1", "xunit.v3.mtp-v2", "xunit.v3.mtp-off",
-        "xunit.v3.core.mtp-v1", "xunit.v3.core.mtp-v2",
-        "NUnit", "TUnit", "TUnit.Core", "TUnit.Engine",
-    };
+    public static string? ProjectPath(string suffix) => TestProjectRules.ProjectPath(suffix);
 
-    private static readonly HashSet<string> s_testProperties = new(StringComparer.Ordinal) { "IsTestProject", "IsTestingPlatformApplication" };
-
-    /// <summary>The project path in a build line's `[...]` suffix, without the `::TargetFramework=...` MSBuild adds.</summary>
-    public static string? ProjectPath(string suffix) {
-        var at = suffix.IndexOf("::", StringComparison.Ordinal);
-        var path = (at < 0 ? suffix : suffix[..at]).Trim();
-        return path.EndsWith("proj", StringComparison.OrdinalIgnoreCase) ? path : null;
-    }
-
-    /// <summary>True or false from the project file; null when the file cannot be read.</summary>
     public static bool? IsTestProject(string projectPath) {
-        // From a stream: XDocument.Load(string) takes a URI, and a pasted `[http://...proj]` suffix would be fetched.
+        // XDocument.Load(string) treats its argument as a URI and fetches remote URLs
+        // (https://learn.microsoft.com/en-us/dotnet/api/system.xml.linq.xdocument.load);
+        // opening via File.OpenRead keeps pasted [http://...proj] build suffixes offline.
         XDocument document;
         try {
             using var stream = File.OpenRead(projectPath);
@@ -43,23 +24,37 @@ internal static class TestProjects {
             return null;
         }
 
-        var sdks = (project.Attribute("Sdk")?.Value ?? "").Split(';')
-            .Concat(project.Descendants().Where(static e => e.Name.LocalName == "Sdk").Select(static e => e.Attribute("Name")?.Value ?? ""))
-            .Concat(project.Descendants().Where(static e => e.Name.LocalName == "Import").Select(static e => e.Attribute("Sdk")?.Value ?? ""));
-        if (sdks.Any(static sdk => string.Equals(sdk.Split('/')[0].Trim(), "MSTest.Sdk", StringComparison.OrdinalIgnoreCase))) {
-            return true;
+        var sdks = ImmutableArray.CreateBuilder<string>();
+        if (project.Attribute("Sdk")?.Value is { Length: > 0 } rootSdk) {
+            sdks.Add(rootSdk);
         }
 
+        var properties = ImmutableArray.CreateBuilder<(string Name, string Value)>();
+        var packages = ImmutableArray.CreateBuilder<string>();
         foreach (var element in project.Descendants()) {
-            if (s_testProperties.Contains(element.Name.LocalName) && string.Equals(element.Value.Trim(), "true", StringComparison.OrdinalIgnoreCase)) {
-                return true;
-            }
-
-            if (element.Name.LocalName == "PackageReference" && element.Attribute("Include")?.Value is { } package && s_frameworkPackages.Contains(package.Trim())) {
-                return true;
+            var localName = element.Name.LocalName;
+            if (localName == "Sdk" && element.Attribute("Name")?.Value is { Length: > 0 } sdkName) {
+                sdks.Add(sdkName);
+            } else if (localName == "Import" && element.Attribute("Sdk")?.Value is { Length: > 0 } importSdk) {
+                sdks.Add(importSdk);
+            } else if (localName == "PackageReference" && element.Attribute("Include")?.Value is { Length: > 0 } package) {
+                packages.Add(package);
+            } else {
+                properties.Add((localName, element.Value));
             }
         }
 
-        return false;
+        return TestProjectRules.IsTestProject(new ProjectFacts(sdks.ToImmutable(), properties.ToImmutable(), packages.ToImmutable()));
+    }
+
+    public static ImmutableDictionary<string, bool> ProbeAll(ImmutableArray<string> projectPaths) {
+        var result = ImmutableDictionary.CreateBuilder<string, bool>(StringComparer.Ordinal);
+        foreach (var path in projectPaths) {
+            if (IsTestProject(path) is { } isTest) {
+                result[path] = isTest;
+            }
+        }
+
+        return result.ToImmutable();
     }
 }

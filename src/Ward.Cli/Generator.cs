@@ -1,8 +1,8 @@
-using System.Text;
+using System.Collections.Immutable;
+using Ward.Cli.Core;
 
 namespace Ward.Cli;
 
-/// <summary>`ward gen`: every file that describes a rule, written from <see cref="Catalog"/>.</summary>
 internal static class Generator {
     public static int Run(string[] args) {
         var check = args.Contains("--check");
@@ -11,85 +11,45 @@ internal static class Generator {
             return 2;
         }
 
-        var files = new SortedDictionary<string, string>(StringComparer.Ordinal) {
-            ["src/Ward.Analyzers/Descriptors.g.cs"] = Descriptors(),
-            ["docs/rules.md"] = Index(),
-            ["docs/brief.md"] = Text.Brief(),
-            ["docs/ward.editorconfig"] = EditorConfig(),
-        };
-        foreach (var rule in Catalog.Rules) {
-            files[$"docs/rules/{rule.Id}.md"] = RulePage(rule);
-        }
-
-        var problems = new List<string>();
-        foreach (var rule in Catalog.Rules) {
-            var analyzer = Path.Combine(root, "src/Ward.Analyzers/Rules", $"{rule.Id}{rule.Name}Analyzer.cs");
-            if (!File.Exists(analyzer)) {
-                problems.Add($"{rule.Id}: no analyzer at src/Ward.Analyzers/Rules/{rule.Id}{rule.Name}Analyzer.cs (`ward new` writes a skeleton)");
+        var expected = GeneratorCore.CatalogFiles();
+        var existingFiles = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.Ordinal);
+        foreach (var relative in expected.Keys) {
+            var path = Path.Combine(root, relative);
+            if (File.Exists(path)) {
+                existingFiles[relative] = File.ReadAllText(path);
             }
         }
 
-        // An analyzer file the catalog does not name: a rule whose entry was deleted, or one added past
-        // `ward new`. Its descriptor then has no text, page or `ward explain` (the 2026-12-11 debunk built
-        // a WD9999 that passed the build and this check). A hollowed rule is the tests' to catch.
-        var analyzers = Catalog.Rules.Select(static rule => $"{rule.Id}{rule.Name}Analyzer.cs").ToHashSet(StringComparer.Ordinal);
         var rulesDirectory = Path.Combine(root, "src/Ward.Analyzers/Rules");
-        if (Directory.Exists(rulesDirectory)) {
-            foreach (var file in Directory.GetFiles(rulesDirectory, "*.cs").Select(static path => Path.GetFileName(path)).Order(StringComparer.Ordinal)) {
-                if (!analyzers.Contains(file)) {
-                    problems.Add($"src/Ward.Analyzers/Rules/{file} is no catalog rule's analyzer; add its entry with `ward new` or delete the file");
-                }
-            }
-        }
-
-        var stale = Directory.Exists(Path.Combine(root, "docs/rules"))
-            ? Directory.GetFiles(Path.Combine(root, "docs/rules"), "*.md")
-                .Select(path => "docs/rules/" + Path.GetFileName(path))
-                .Where(path => !files.ContainsKey(path))
-                .ToList()
+        var existingAnalyzers = Directory.Exists(rulesDirectory)
+            ? Directory.GetFiles(rulesDirectory, "*.cs").Select(static path => Path.GetFileName(path)).ToImmutableArray()
             : [];
 
-        var changed = new List<string>();
-        foreach (var (relative, content) in files) {
+        var ruleDocsDirectory = Path.Combine(root, "docs/rules");
+        var existingRuleDocs = Directory.Exists(ruleDocsDirectory)
+            ? Directory.GetFiles(ruleDocsDirectory, "*.md").Select(static path => Path.GetFileName(path)).ToImmutableArray()
+            : [];
+
+        var plan = GeneratorCore.Plan(existingFiles.ToImmutable(), existingAnalyzers, existingRuleDocs, check);
+        foreach (var (relative, content) in plan.FilesToWrite) {
             var path = Path.Combine(root, relative);
-            var current = File.Exists(path) ? File.ReadAllText(path) : null;
-            if (current == content) {
-                continue;
-            }
-
-            changed.Add(relative);
-            if (!check) {
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                File.WriteAllText(path, content);
-            }
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, content);
         }
 
-        if (!check) {
-            foreach (var relative in stale) {
-                File.Delete(Path.Combine(root, relative));
-            }
+        foreach (var relative in plan.FilesToDelete) {
+            File.Delete(Path.Combine(root, relative));
         }
 
-        foreach (var problem in problems) {
-            Console.Error.WriteLine($"ward gen: {problem}");
+        if (plan.Error.Length > 0) {
+            Console.Error.Write(plan.Error);
         }
 
-        if (check) {
-            foreach (var relative in changed.Concat(stale)) {
-                Console.Error.WriteLine($"ward gen --check: {relative} differs from the catalog; run `ward gen`.");
-            }
-
-            var drift = changed.Count + stale.Count + problems.Count;
-            Console.WriteLine(drift == 0 ? $"ward gen --check: {Catalog.Rules.Length} rules, generated files match the catalog." : $"ward gen --check: {drift} problem(s).");
-            return drift == 0 ? 0 : 1;
+        if (plan.Output.Length > 0) {
+            Console.Out.Write(plan.Output);
         }
 
-        Console.WriteLine($"ward gen: {Catalog.Rules.Length} rules; wrote {changed.Count} file(s), removed {stale.Count}.");
-        foreach (var relative in changed.Concat(stale)) {
-            Console.WriteLine($"  {relative}");
-        }
-
-        return problems.Count == 0 ? 0 : 1;
+        return plan.ExitCode;
     }
 
     public static string? FindRoot() {
@@ -100,145 +60,5 @@ internal static class Generator {
         }
 
         return null;
-    }
-
-    private static string Descriptors() {
-        var text = new StringBuilder();
-        text.AppendLine("// <auto-generated>");
-        text.AppendLine("// Written by `ward gen` from src/Ward.Cli/Catalog.cs. Change the catalog and run `ward gen`.");
-        text.AppendLine("// </auto-generated>");
-        text.AppendLine("using Microsoft.CodeAnalysis;");
-        text.AppendLine();
-        text.AppendLine("namespace Ward;");
-        text.AppendLine();
-        text.AppendLine("internal static class Descriptors {");
-        foreach (var rule in Catalog.Rules) {
-            text.AppendLine($"    /// <summary>{Xml(rule.Id)}: {Xml(rule.Title)}.</summary>");
-            text.AppendLine($"    internal static readonly DiagnosticDescriptor {rule.Id} = new(");
-            text.AppendLine($"        id: {Literal(rule.Id)},");
-            text.AppendLine($"        title: {Literal(rule.Title)},");
-            text.AppendLine($"        messageFormat: {Literal(Text.DescriptorMessage(rule))},");
-            text.AppendLine($"        category: {Literal(rule.Category)},");
-            text.AppendLine($"        defaultSeverity: DiagnosticSeverity.{rule.Level},");
-            text.AppendLine("        isEnabledByDefault: true,");
-            text.AppendLine($"        description: {Literal(Plain(rule.Catches) + " Fix: " + Plain(rule.Fix[0]))},");
-            text.AppendLine($"        helpLinkUri: {Literal(Catalog.HelpLink(rule.Id))});");
-            text.AppendLine();
-        }
-
-        // Not a rule: WardProbeAnalyzer reports it once per project when the build sets WardCheck=true.
-        text.AppendLine("    /// <summary>WD0000: not a rule; `ward check` reads it to tell a clean build from one where Ward did not run.</summary>");
-        text.AppendLine("    internal static readonly DiagnosticDescriptor WD0000 = new(");
-        text.AppendLine("        id: \"WD0000\",");
-        text.AppendLine("        title: \"Ward ran\",");
-        text.AppendLine("        messageFormat: \"Ward ran on {0} ({1} files)\",");
-        text.AppendLine("        category: \"Ward\",");
-        text.AppendLine("        defaultSeverity: DiagnosticSeverity.Warning,");
-        text.AppendLine("        isEnabledByDefault: true,");
-        text.AppendLine("        description: \"Reported only when the build sets WardCheck=true, as `ward check` does.\",");
-        text.AppendLine($"        helpLinkUri: \"{Catalog.Repository}#use\",");
-        text.AppendLine("        customTags: WellKnownDiagnosticTags.CompilationEnd);");
-        text.AppendLine("}");
-        return text.ToString();
-    }
-
-    private static string RulePage(Rule rule) {
-        var text = new StringBuilder();
-        text.AppendLine($"# {rule.Id}: {rule.Title}");
-        text.AppendLine();
-        text.AppendLine("<!-- Written by `ward gen` from src/Ward.Cli/Catalog.cs. -->");
-        text.AppendLine();
-        text.AppendLine($"{Text.Level(rule.Level)}, {rule.Category}, {Text.Origin(rule)}. Same text as `ward explain {rule.Id}`.");
-        text.AppendLine();
-        text.AppendLine($"**Catches.** {rule.Catches}");
-        text.AppendLine();
-        text.AppendLine($"**Why it matters in agent-written code.** {rule.Why}");
-        text.AppendLine();
-        text.AppendLine("Bad:");
-        text.AppendLine();
-        text.AppendLine("```csharp");
-        text.AppendLine(rule.Bad);
-        text.AppendLine("```");
-        text.AppendLine();
-        text.AppendLine("Good:");
-        text.AppendLine();
-        text.AppendLine("```csharp");
-        text.AppendLine(rule.Good);
-        text.AppendLine("```");
-        text.AppendLine();
-        text.AppendLine("**Fix.**");
-        text.AppendLine();
-        for (var i = 0; i < rule.Fix.Length; i++) {
-            text.AppendLine($"{i + 1}. {rule.Fix[i]}");
-        }
-
-        text.AppendLine();
-        text.AppendLine($"**Leave alone.** {rule.Silent}");
-        text.AppendLine();
-        text.AppendLine($"Off for a project: `dotnet_diagnostic.{rule.Id}.severity = none` in `.editorconfig`, with a comment that says why.");
-        return text.ToString();
-    }
-
-    private static string Index() {
-        var text = new StringBuilder();
-        text.AppendLine("# Ward rules");
-        text.AppendLine();
-        text.AppendLine("<!-- Written by `ward gen` from src/Ward.Cli/Catalog.cs. -->");
-        text.AppendLine();
-        text.AppendLine("| ID | Severity | Rule | Was |");
-        text.AppendLine("| --- | --- | --- | --- |");
-        foreach (var rule in Catalog.Rules) {
-            var old = rule.OldId.Length > 0 ? rule.OldId : "new";
-            text.AppendLine($"| [{rule.Id}](rules/{rule.Id}.md) | {Text.Level(rule.Level)} | {rule.Title} | {old} |");
-        }
-
-        text.AppendLine();
-        text.AppendLine($"## ANcpLua.Analyzers rules that did not come along");
-        text.AppendLine();
-        text.AppendLine($"Read from {Catalog.SourceCommit}; a rule comes back from there if evidence shows agents need it.");
-        text.AppendLine();
-        text.AppendLine("| AL IDs | Reason |");
-        text.AppendLine("| --- | --- |");
-        foreach (var dropped in Catalog.Dropped) {
-            text.AppendLine($"| {string.Join(", ", dropped.OldIds)} | {dropped.Reason} |");
-        }
-
-        return text.ToString();
-    }
-
-    private static string EditorConfig() {
-        var text = new StringBuilder();
-        text.AppendLine("# Ward rules at their default severity. Written by `ward gen` from src/Ward.Cli/Catalog.cs.");
-        text.AppendLine("# Copy a key into a repository's .editorconfig to change it there, with a comment that says why.");
-        text.AppendLine("is_global = true");
-        text.AppendLine();
-        foreach (var rule in Catalog.Rules) {
-            text.AppendLine($"# {rule.Id} {rule.Title}. Fix: {Plain(rule.Fix[0])}");
-            text.AppendLine($"dotnet_diagnostic.{rule.Id}.severity = {Text.Level(rule.Level)}");
-            text.AppendLine();
-        }
-
-        text.Length -= Environment.NewLine.Length;
-        return text.ToString();
-    }
-
-    private static string Plain(string text) => text.Replace("\n", " ", StringComparison.Ordinal);
-
-    private static string Xml(string text) =>
-        text.Replace("&", "&amp;", StringComparison.Ordinal).Replace("<", "&lt;", StringComparison.Ordinal).Replace(">", "&gt;", StringComparison.Ordinal);
-
-    private static string Literal(string text) {
-        var builder = new StringBuilder("\"");
-        foreach (var c in text) {
-            builder.Append(c switch {
-                '"' => "\\\"",
-                '\\' => "\\\\",
-                '\n' => "\\n",
-                '\r' => "\\r",
-                _ => c.ToString(),
-            });
-        }
-
-        return builder.Append('"').ToString();
     }
 }
