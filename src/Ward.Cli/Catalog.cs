@@ -322,7 +322,7 @@ internal static class Catalog {
                  """,
             Good: """
                   [ExcludeFromCodeCoverage(Justification = "Entry point; the process exits before a test could observe it.")]
-                  public static int Main(string[] args) { ... }
+                  public static int Main(string[] args) { return args.Length > 0 ? Run(args) : 1; }
                   """,
             Fix: [
                 "Write a test that runs the branches, then remove the attribute.",

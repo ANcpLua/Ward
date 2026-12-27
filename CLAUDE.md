@@ -11,7 +11,7 @@ src/Ward.Cli/Catalog.cs            every rule's text (Ward.Cli.Core): ID, old AL
                                    why it matters for agents, bad and good code, fix steps, what it leaves alone
 src/Ward.Cli/Core/                 pure core ([Fprog.FunctionalCore] per type): Text, TestProjectRules,
                                    BuildAnalysis, GeneratorCore, ScaffoldCore
-src/Ward.Cli/Program.cs, Generator.cs, Scaffold.cs, TestProjects.cs   imperative shell: args, console, fs, dotnet build, XML load
+src/Ward.Cli/Program.cs, Sarif.cs, JsonOutput.cs, Generator.cs, Scaffold.cs, TestProjects.cs   imperative shell: args, console/JSON output, SARIF capture, fs, dotnet build, XML load
 src/Ward.Analyzers/WardAnalyzer.cs, Syntax.cs   base analyzer (skips generated code, concurrent) and pure syntax helpers (`Ward.SyntaxFacts`)
 src/Ward.Analyzers/Rules/          one analyzer per rule, `WD####NameAnalyzer.cs`; finds the code, nothing else
 src/Ward.Analyzers/AsyncVoid.cs, SqlHoles.cs, ImmutableCollections.cs   detection two rules share: WD2001/WD2005 split async void by
@@ -39,9 +39,14 @@ after it (seen in a build on 2026-12-11), so an agent reading a build line finds
 `ward why` strips both when it groups lines.
 
 `ward check` passes `-p:WardCheck=true`, and the probe reports WD0000 once per project, so a clean
-check says how many projects and files Ward saw. The second feedback agent (2026-12-11) had to plant a
+check says how many projects and files Ward saw. It also injects a temporary `BeforeTargets="CoreCompile"`
+targets file via `CustomAfterMicrosoftCommonTargets` (`Sarif.cs`) to read Roslyn SARIF v2.1 output and
+`.project` sidecars directly (falling back to console line parsing when the caller passes
+`CustomAfterMicrosoftCommonTargets` on the command line (`-p:`, `/p:`, `--property:`, or `/property:`)
+or no valid `.sarif` file with a `runs` array is produced); both `why` and `check` accept
+`--json` (`JsonOutput.cs`). The second feedback agent (2026-12-11) had to plant a
 violation to tell "no findings" from "analyzer not loaded". Since 0.1.1 a successful build without a
-WD0000 line exits 5, because a script that reads only the exit code took 0.1.0's exit 0 for clean.
+WD0000 probe diagnostic exits 5, because a script that reads only the exit code took 0.1.0's exit 0 for clean.
 
 RS2008 (release tracking) does not look at `Descriptors.g.cs`, which is marked auto-generated, so the
 project has no AnalyzerReleases files; the catalog and the GitHub release notes are the release record.
@@ -52,25 +57,30 @@ use ANcpLua.Roslyn.Utilities, so the package ships one DLL.
 
 ## Add a rule
 
-1. `dotnet run --project src/Ward.Cli -- new <PascalName> --band <1-7>` adds a catalog entry with the
-   next free ID and writes `src/Ward.Analyzers/Rules/WD####<Name>Analyzer.cs`.
+1. `dotnet run --project src/Ward.Cli -- new <PascalName> --band <1-9>` adds a catalog entry with the
+   next free ID and writes `src/Ward.Analyzers/Rules/WD####<Name>Analyzer.cs` (bands `1-7` are currently defined).
 2. Fill every `TODO` of the entry. The message is one sentence without a period (RS1032) and names the
    value at fault through `{0}`; the fix steps are edits an agent can make without knowing intent the
    code does not show. A rule whose fix needs that intent stays out: ANcpLua.Analyzers 3.2 measured
    such rules as noise (commit d7b58e2 there, 2026-12-11).
 3. `dotnet run --project src/Ward.Cli -- gen`, then write the analyzer against `Descriptors.WD####`.
 4. Add the rule's plainest case to `s_truePositives` in `tests/Ward.Tests/RuleRegistrationTests.cs`
-   (`EachRuleReportsItsTruePositive` fails for a catalog rule without one), and a test for each kind
-   of code the rule's `Silent` text leaves alone.
+   (`EachRuleReportsItsTruePositive` fails for a catalog rule without one), add a compile-verified
+   harness for its `Bad` and `Good` snippets in `tests/Ward.Tests/CatalogExamplesTests.cs`
+   (`EveryCatalogRuleHasAnExampleHarness` fails for a catalog rule without one), and add a test for
+   each kind of code the rule's `Silent` text leaves alone.
 5. Run the fuzz test for a minute with a seed nobody used, since the suite's own run is short and fixed:
    `WARD_FUZZ_SECONDS=60 WARD_FUZZ_SEED=$RANDOM WARD_FUZZ_OUT=<scratch folder> dotnet artifacts/bin/Ward.Tests/release/Ward.Tests.dll --filter 'FullyQualifiedName~FuzzTests'`.
    What it finds becomes a row of `WhatWasFound_StaysFixed`.
 6. Build, and try the rule on real code: a scratch copy of a repository that references the package
    (see "Agent feedback").
 
-To drop a rule, delete its catalog entry and analyzer, run `gen`, and name in the commit message the
-last commit that has it. Rules are self-contained, so one comes back from git whole. Alexander's
-standing rule since 2026-12-11: a rule that isn't meaningful, cohesive or useful is deleted that way.
+To drop a rule, delete its catalog entry, its analyzer file, its `s_truePositives` entry in
+`tests/Ward.Tests/RuleRegistrationTests.cs`, its `s_harnesses` entry in
+`tests/Ward.Tests/CatalogExamplesTests.cs`, and any rule-specific tests; then run `gen`, and name in
+the commit message the last commit that has it. Rules are self-contained, so one comes back from git
+whole. Alexander's standing rule since 2026-12-11: a rule that isn't meaningful, cohesive or useful
+is deleted that way.
 
 ## Gate
 
@@ -111,8 +121,10 @@ and an emptied or unregistered analyzer passed the gate. The suite:
 - A rule's fix must compile where the rule reports. Where it does not, the code is still reported, under a
   rule whose fix does (WD2005 beside WD2001, WD5002 beside WD5001): a skipped finding hides the bug, which
   is why 0.1.1's first cut, which skipped them, was reverted the same day.
-- Registration: the DLL's analyzers support exactly the catalog's IDs plus WD0000, each through the class
-  named `{Id}{Name}Analyzer`, and each rule reports its true positive, so an emptied rule fails.
+- Registration and catalog examples: the DLL's analyzers support exactly the catalog's IDs plus WD0000,
+  each through the class named `{Id}{Name}Analyzer`, each rule reports its true positive, and
+  `CatalogExamplesTests` compiles and analyzes every rule's `Bad` and `Good` snippet directly from
+  `Catalog.Rules`.
 - Any code: `FuzzTests` changes the C# of the other tests at random, keeps what compiles as new material, and
   checks what holds for every input: no rule throws or hangs, two runs agree, a message is one line and names
   something, the fix WD2001 to WD2003 give compiles, and comments or parentheses change no finding. Its first

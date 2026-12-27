@@ -16,10 +16,11 @@ internal static class Program {
                                       (takes WD and old AL IDs)
           dotnet build | ward why     after a build: each Ward finding grouped by rule, with its fix once
           ward why <line>...          the same for pasted build lines (stdin is not read then)
-          ward check [path] [options] rebuild (Debug, --no-incremental, warnings not as errors) and run `why`
-                                      (both take --skip-tests: drop findings in test projects, those whose
-                                      project file uses MSTest.Sdk, sets IsTestProject or
-                                      IsTestingPlatformApplication, or references a test framework package)
+          ward check [path] [options] rebuild (Debug by default, --no-incremental, warnings not as errors)
+                                      and read Roslyn SARIF diagnostics (`why` and `check` take --json for
+                                      structured output and --skip-tests to drop findings in test projects:
+                                      MSTest.Sdk, IsTestProject, IsTestingPlatformApplication, or a test
+                                      framework package)
           ward gen [--check]          write descriptors, docs and editorconfig from the catalog
                                       (in the Ward repository; --check exits 1 on drift)
           ward new <Name> [--band N]  add a rule: catalog entry and analyzer skeleton (Ward repository)
@@ -144,7 +145,7 @@ internal static class Program {
         }
         var projectIsTest = TestProjects.ProbeAll(BuildAnalysis.ExtractProjectPaths(allLines));
         var report = BuildAnalysis.RenderWhyReport(allLines, Environment.CurrentDirectory, options.SkipTests, rebuilt: false, projectIsTest);
-        Console.Out.Write(report.Output);
+        Console.Out.Write(options.Json ? JsonOutput.RenderWhy(report) : report.Output);
         return report.FindingCount > 0 ? 1 : 0;
     }
 
@@ -155,7 +156,10 @@ internal static class Program {
         }
 
         var host = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") is { Length: > 0 } path ? path : "dotnet";
-        var build = options.BuildArgs.AsImmutableArray();
+        using var sarifSession = options.HasCustomTargets ? null : SarifSession.Create();
+        var build = sarifSession is not null
+            ? BuildAnalysis.WithSarifArgs(options.BuildArgs.AsImmutableArray(), sarifSession.DirectoryPath, sarifSession.TargetsPath)
+            : options.BuildArgs.AsImmutableArray();
         Console.Error.WriteLine($"ward check: dotnet {string.Join(' ', build)}");
         var start = new ProcessStartInfo(host) { RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var argument in build) {
@@ -177,9 +181,16 @@ internal static class Program {
         }
 
         var allLines = lines.ToImmutable();
-        var projectIsTest = TestProjects.ProbeAll(BuildAnalysis.ExtractProjectPaths(allLines));
-        var summary = BuildAnalysis.SummarizeCheck(allLines, process.ExitCode, Environment.CurrentDirectory, options.SkipTests, projectIsTest);
-        WriteOutput(summary);
+        CheckReport summary;
+        if (sarifSession?.Read() is { FileCount: > 0 } sarif) {
+            var projectIsTest = TestProjects.ProbeAll(BuildAnalysis.ExtractProjectPaths(sarif.Diagnostics));
+            summary = BuildAnalysis.SummarizeCheck(allLines, sarif.Diagnostics, sarif.Runs, "sarif", process.ExitCode, Environment.CurrentDirectory, options.SkipTests, projectIsTest);
+        } else {
+            var projectIsTest = TestProjects.ProbeAll(BuildAnalysis.ExtractProjectPaths(allLines));
+            summary = BuildAnalysis.SummarizeCheck(allLines, process.ExitCode, Environment.CurrentDirectory, options.SkipTests, projectIsTest);
+        }
+
+        WriteOutput(new(options.Json ? JsonOutput.RenderCheck(summary) : summary.Output, summary.Error, summary.ExitCode));
         return summary.ExitCode;
     }
 

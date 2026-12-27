@@ -7,38 +7,98 @@ using Fprog;
 namespace Ward.Cli.Core;
 
 [Fprog.FunctionalCore]
-internal sealed record WhyReport(string Output, int FindingCount);
+internal sealed record DiagnosticRecord(
+    string Id,
+    string Severity,
+    string Message,
+    string Path,
+    int Line,
+    int Column,
+    int EndLine,
+    int EndColumn,
+    Option<string> Project);
 
 [Fprog.FunctionalCore]
-internal sealed record WhyOptions(bool ShowHelp, bool SkipTests, EquatableArray<string> Lines);
+internal sealed record RanRecord(string AssemblyName, int Files, Option<string> Project);
 
 [Fprog.FunctionalCore]
-internal sealed record CheckOptions(bool ShowHelp, bool SkipTests, EquatableArray<string> BuildArgs);
+internal sealed record FindingEntry(
+    string RuleId,
+    string Severity,
+    string Path,
+    int Line,
+    int Column,
+    int EndLine,
+    int EndColumn,
+    string Message,
+    Option<string> Project,
+    bool IsTest);
+
+[Fprog.FunctionalCore]
+internal sealed record RuleGroup(
+    string RuleId,
+    string Title,
+    string Severity,
+    EquatableArray<FindingEntry> Findings,
+    EquatableArray<string> Fix,
+    string LeaveAlone);
+
+[Fprog.FunctionalCore]
+internal sealed record WhyReport(
+    string Output,
+    int FindingCount,
+    int SourceCount,
+    int TestCount,
+    int SkippedTestCount,
+    int UnknownProjectCount,
+    EquatableArray<RuleGroup> Rules,
+    ImmutableSortedDictionary<string, int> OtherDiagnostics);
+
+[Fprog.FunctionalCore]
+internal sealed record CheckReport(
+    string Output,
+    string Error,
+    int ExitCode,
+    bool BuildSucceeded,
+    int ProjectsAnalyzed,
+    int FilesAnalyzed,
+    string Source,
+    WhyReport Why,
+    EquatableArray<string> BuildErrors);
+
+[Fprog.FunctionalCore]
+internal sealed record WhyOptions(bool ShowHelp, bool SkipTests, bool Json, EquatableArray<string> Lines);
+
+[Fprog.FunctionalCore]
+internal sealed record CheckOptions(bool ShowHelp, bool SkipTests, bool Json, bool HasCustomTargets, EquatableArray<string> BuildArgs);
 
 [Fprog.FunctionalCore]
 internal static partial class BuildAnalysis {
-    private sealed record FindingPlace(bool Test, string Path, int Line, int Column, string Place);
+    private sealed record FindingPlace(FindingEntry Entry, string Place);
 
     private static IComparer<FindingPlace> CreatePlaceComparer() =>
         Comparer<FindingPlace>.Create(static (left, right) => {
-            var testOrder = left.Test.CompareTo(right.Test);
+            var testOrder = left.Entry.IsTest.CompareTo(right.Entry.IsTest);
             if (testOrder != 0) return testOrder;
-            var pathOrder = StringComparer.Ordinal.Compare(left.Path, right.Path);
+            var pathOrder = StringComparer.Ordinal.Compare(left.Entry.Path, right.Entry.Path);
             if (pathOrder != 0) return pathOrder;
-            var lineOrder = left.Line.CompareTo(right.Line);
+            var lineOrder = left.Entry.Line.CompareTo(right.Entry.Line);
             if (lineOrder != 0) return lineOrder;
-            var colOrder = left.Column.CompareTo(right.Column);
+            var colOrder = left.Entry.Column.CompareTo(right.Entry.Column);
             return colOrder != 0 ? colOrder : StringComparer.Ordinal.Compare(left.Place, right.Place);
         });
 
     [GeneratedRegex(@"(?:\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)|\x1B\[[0-?]*[ -/]*[@-~])", RegexOptions.CultureInvariant)]
     private static partial Regex AnsiEscape();
 
-    [GeneratedRegex(@"^(?:\d+(?::\d+)?>\s*)?(?<path>.+?)\((?<line>\d+),(?<col>\d+)(?:,\d+,\d+)?\):\s*(?<sev>warning|error)\s+(?<id>[A-Za-z]{1,12}\d{3,5}):\s*(?<msg>.*)$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?:\d+(?::\d+)?>\s*)?(?<path>.+?)\((?<line>\d+),(?<col>\d+)(?:,(?<endLine>\d+),(?<endCol>\d+))?\):\s*(?<sev>warning|error)\s+(?<id>[A-Za-z]{1,12}\d{3,5}):\s*(?<msg>.*)$", RegexOptions.CultureInvariant)]
     private static partial Regex BuildLine();
 
     [GeneratedRegex(@"^(?:\d+(?::\d+)?>\s*)?(?:CSC|csc|vbc|fsc)\s*:\s*(?:warning|error)\s+WD0000:\s+Ward ran on (?<project>.+) \((?<files>\d+) files\)", RegexOptions.CultureInvariant)]
     private static partial Regex RanLine();
+
+    [GeneratedRegex(@"^Ward ran on (?<project>.+) \((?<files>\d+) files\)", RegexOptions.CultureInvariant)]
+    private static partial Regex RanMessage();
 
     [GeneratedRegex(@"^(?:\d+(?::\d+)?>\s*)?(?:(?:[A-Za-z]:)?[^:\r\n]+?\(\d+,\d+(?:,\d+,\d+)?\)|(?:[A-Za-z]:)?[^:\r\n]+?)\s*:\s*error\s+[A-Za-z]+\d+:", RegexOptions.CultureInvariant)]
     private static partial Regex StructuredErrorLine();
@@ -84,8 +144,19 @@ internal static partial class BuildAnalysis {
         return (line, new None());
     }
 
+    public static Option<RanRecord> ParseRanMessage(string message, Option<string> project) {
+        var match = RanMessage().Match(message.Trim());
+        if (!match.Success) {
+            return new None();
+        }
+
+        var files = int.TryParse(match.Groups["files"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : 0;
+        return new Some<RanRecord>(new(match.Groups["project"].Value, files, project));
+    }
+
     public static Result<WhyOptions, string> ParseWhyArgs(ImmutableArray<string> args) {
         var skipTests = false;
+        var json = false;
         var literal = false;
         var lines = ImmutableArray.CreateBuilder<string>();
         foreach (var arg in args) {
@@ -96,7 +167,7 @@ internal static partial class BuildAnalysis {
                 }
 
                 if (arg is "--help" or "-h") {
-                    return new Ok<WhyOptions>(new(ShowHelp: true, SkipTests: false, Lines: []));
+                    return new Ok<WhyOptions>(new(ShowHelp: true, SkipTests: false, Json: false, Lines: []));
                 }
 
                 if (arg == "--skip-tests") {
@@ -104,20 +175,27 @@ internal static partial class BuildAnalysis {
                     continue;
                 }
 
+                if (arg == "--json") {
+                    json = true;
+                    continue;
+                }
+
                 if ((arg.StartsWith("--", StringComparison.Ordinal) || (lines.Count == 0 && arg.StartsWith('-'))) &&
                     !BuildLine().IsMatch(arg.Trim())) {
-                    return new Error<string>($"ward why: unknown option '{arg}'. Use `ward why [--skip-tests] [--] [<line>...]`.\n");
+                    return new Error<string>($"ward why: unknown option '{arg}'. Use `ward why [--skip-tests] [--json] [--] [<line>...]`.\n");
                 }
             }
 
             lines.Add(arg);
         }
 
-        return new Ok<WhyOptions>(new(ShowHelp: false, SkipTests: skipTests, Lines: lines.ToImmutable()));
+        return new Ok<WhyOptions>(new(ShowHelp: false, SkipTests: skipTests, Json: json, Lines: lines.ToImmutable()));
     }
 
     public static CheckOptions ParseCheckArgs(ImmutableArray<string> args) {
         var skipTests = false;
+        var json = false;
+        var hasCustomTargets = false;
         var before = ImmutableArray.CreateBuilder<string>();
         var after = ImmutableArray.CreateBuilder<string>();
         var seenDashDash = false;
@@ -148,11 +226,16 @@ internal static partial class BuildAnalysis {
                 }
 
                 if (arg is "--help" or "-h") {
-                    return new(ShowHelp: true, SkipTests: false, BuildArgs: []);
+                    return new(ShowHelp: true, SkipTests: false, Json: false, HasCustomTargets: false, BuildArgs: []);
                 }
 
                 if (arg == "--skip-tests") {
                     skipTests = true;
+                    continue;
+                }
+
+                if (arg == "--json") {
+                    json = true;
                     continue;
                 }
 
@@ -170,8 +253,16 @@ internal static partial class BuildAnalysis {
                     hasNoLogo = true;
                 }
 
+                if (SetsProperty(arg, "CustomAfterMicrosoftCommonTargets")) {
+                    hasCustomTargets = true;
+                }
+
                 before.Add(arg);
             } else {
+                if (SetsProperty(arg, "CustomAfterMicrosoftCommonTargets")) {
+                    hasCustomTargets = true;
+                }
+
                 after.Add(arg);
             }
         }
@@ -197,17 +288,39 @@ internal static partial class BuildAnalysis {
         }
 
         build.AddRange(after);
-        return new(ShowHelp: false, SkipTests: skipTests, BuildArgs: build.ToImmutable());
+        return new(ShowHelp: false, SkipTests: skipTests, Json: json, HasCustomTargets: hasCustomTargets, BuildArgs: build.ToImmutable());
     }
 
-    private static bool IsConfigurationArg(string arg) {
-        if (arg.StartsWith("-c:", StringComparison.Ordinal) ||
-            arg.StartsWith("-c=", StringComparison.Ordinal) ||
-            arg.StartsWith("--configuration:", StringComparison.Ordinal) ||
-            arg.StartsWith("--configuration=", StringComparison.Ordinal)) {
-            return true;
+    public static ImmutableArray<string> WithSarifArgs(ImmutableArray<string> buildArgs, string sarifDir, string targetsPath) {
+        var extra = ImmutableArray.Create(
+            string.Create(CultureInfo.InvariantCulture, $"-p:WardSarifDir={sarifDir}"),
+            string.Create(CultureInfo.InvariantCulture, $"-p:CustomAfterMicrosoftCommonTargets={targetsPath}"));
+        var result = ImmutableArray.CreateBuilder<string>();
+        var inserted = false;
+        foreach (var arg in buildArgs) {
+            if (!inserted && arg == "--") {
+                result.AddRange(extra);
+                inserted = true;
+            }
+
+            result.Add(arg);
         }
 
+        if (!inserted) {
+            result.AddRange(extra);
+        }
+
+        return result.ToImmutable();
+    }
+
+    private static bool IsConfigurationArg(string arg) =>
+        arg.StartsWith("-c:", StringComparison.Ordinal) ||
+        arg.StartsWith("-c=", StringComparison.Ordinal) ||
+        arg.StartsWith("--configuration:", StringComparison.Ordinal) ||
+        arg.StartsWith("--configuration=", StringComparison.Ordinal) ||
+        SetsProperty(arg, "Configuration");
+
+    private static bool SetsProperty(string arg, string propertyName) {
         var prefixLen = arg switch {
             _ when arg.StartsWith("-p:", StringComparison.OrdinalIgnoreCase) => 3,
             _ when arg.StartsWith("/p:", StringComparison.OrdinalIgnoreCase) => 3,
@@ -219,8 +332,9 @@ internal static partial class BuildAnalysis {
             return false;
         }
 
+        var target = propertyName + "=";
         foreach (var segment in arg[prefixLen..].Split(';')) {
-            if (segment.TrimStart().StartsWith("Configuration=", StringComparison.OrdinalIgnoreCase)) {
+            if (segment.TrimStart().StartsWith(target, StringComparison.OrdinalIgnoreCase)) {
                 return true;
             }
         }
@@ -247,17 +361,69 @@ internal static partial class BuildAnalysis {
         return lines.ToImmutable();
     }
 
-    public static ImmutableArray<string> ExtractProjectPaths(ImmutableArray<string> lines) {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var result = ImmutableArray.CreateBuilder<string>();
+    public static ImmutableArray<DiagnosticRecord> ParseConsoleDiagnostics(ImmutableArray<string> lines) {
+        var result = ImmutableArray.CreateBuilder<DiagnosticRecord>();
         foreach (var raw in lines) {
             var (body, projectOpt) = SplitProjectSuffix(CleanLine(raw));
             var match = BuildLine().Match(body);
-            if (!match.Success || !Catalog.FindById(match.Groups["id"].Value).IsSome) {
+            if (!match.Success) {
                 continue;
             }
 
-            switch (projectOpt) {
+            var lineNumber = int.TryParse(match.Groups["line"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedLine) ? parsedLine : 0;
+            var colNumber = int.TryParse(match.Groups["col"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedCol) ? parsedCol : 0;
+            var endLine = match.Groups["endLine"].Success &&
+                int.TryParse(match.Groups["endLine"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedEndLine)
+                ? parsedEndLine
+                : lineNumber;
+            var endCol = match.Groups["endCol"].Success &&
+                int.TryParse(match.Groups["endCol"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedEndCol)
+                ? parsedEndCol
+                : colNumber;
+
+            result.Add(new DiagnosticRecord(
+                match.Groups["id"].Value,
+                match.Groups["sev"].Value,
+                match.Groups["msg"].Value,
+                match.Groups["path"].Value,
+                lineNumber,
+                colNumber,
+                endLine,
+                endCol,
+                projectOpt));
+        }
+
+        return result.ToImmutable();
+    }
+
+    public static ImmutableArray<RanRecord> ParseConsoleRuns(ImmutableArray<string> lines) {
+        var result = ImmutableArray.CreateBuilder<RanRecord>();
+        foreach (var raw in lines) {
+            var (body, projectOpt) = SplitProjectSuffix(CleanLine(raw));
+            var match = RanLine().Match(body);
+            if (!match.Success) {
+                continue;
+            }
+
+            var files = int.TryParse(match.Groups["files"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : 0;
+            result.Add(new RanRecord(match.Groups["project"].Value, files, projectOpt));
+        }
+
+        return result.ToImmutable();
+    }
+
+    public static ImmutableArray<string> ExtractProjectPaths(ImmutableArray<string> lines) =>
+        ExtractProjectPaths(ParseConsoleDiagnostics(lines));
+
+    public static ImmutableArray<string> ExtractProjectPaths(ImmutableArray<DiagnosticRecord> diagnostics) {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var result = ImmutableArray.CreateBuilder<string>();
+        foreach (var diagnostic in diagnostics) {
+            if (!Catalog.FindById(diagnostic.Id).IsSome) {
+                continue;
+            }
+
+            switch (diagnostic.Project) {
                 case Some<string> project when seen.Add(project.Value):
                     result.Add(project.Value);
                     break;
@@ -274,6 +440,14 @@ internal static partial class BuildAnalysis {
         string currentDirectory,
         bool skipTests,
         bool rebuilt,
+        ImmutableDictionary<string, bool> projectIsTest) =>
+        RenderWhyReport(ParseConsoleDiagnostics(lines), currentDirectory, skipTests, rebuilt, projectIsTest);
+
+    public static WhyReport RenderWhyReport(
+        ImmutableArray<DiagnosticRecord> diagnostics,
+        string currentDirectory,
+        bool skipTests,
+        bool rebuilt,
         ImmutableDictionary<string, bool> projectIsTest) {
         var placeComparer = CreatePlaceComparer();
         var findings = new Dictionary<string, SortedSet<FindingPlace>>(StringComparer.Ordinal);
@@ -282,39 +456,33 @@ internal static partial class BuildAnalysis {
         var skipped = new HashSet<string>(StringComparer.Ordinal);
         var unknown = new HashSet<string>(StringComparer.Ordinal);
 
-        foreach (var raw in lines) {
-            var (body, projectOpt) = SplitProjectSuffix(CleanLine(raw));
-            var match = BuildLine().Match(body);
-            if (!match.Success) {
-                continue;
-            }
-
-            var id = match.Groups["id"].Value;
-            switch (Catalog.FindById(id)) {
+        foreach (var diagnostic in diagnostics) {
+            switch (Catalog.FindById(diagnostic.Id)) {
                 case None:
-                    if (id != "WD0000") {
+                    if (diagnostic.Id != "WD0000") {
                         var otherKey = string.Create(CultureInfo.InvariantCulture,
-                            $"{id}\0{match.Groups["path"].Value}\0{match.Groups["line"].Value}\0{match.Groups["col"].Value}\0{match.Groups["msg"].Value}");
+                            $"{diagnostic.Id}\0{diagnostic.Path}\0{diagnostic.Line}\0{diagnostic.Column}\0{diagnostic.Message}");
                         if (otherSeen.Add(otherKey)) {
-                            otherIds[id] = otherIds.GetValueOrDefault(id) + 1;
+                            otherIds[diagnostic.Id] = otherIds.GetValueOrDefault(diagnostic.Id) + 1;
                         }
                     }
+
                     break;
                 case Some<Rule> found:
                     var rule = found.Value;
-                    var path = Text.RelativePath(match.Groups["path"].Value, currentDirectory);
-                    var lineText = match.Groups["line"].Value;
-                    var colText = match.Groups["col"].Value;
-                    var where = $"{path}:{lineText}  {Text.StripHint(match.Groups["msg"].Value)}";
-                    var uniqueSite = $"{rule.Id}:{path}:{lineText}:{colText}  {Text.StripHint(match.Groups["msg"].Value)}";
-                    var test = false;
-                    switch (projectOpt) {
-                        case Some<string> project when projectIsTest.TryGetValue(project.Value, out var knownIsTest):
-                            test = knownIsTest;
-                            break;
-                        case Some<string> or None:
-                            unknown.Add(uniqueSite);
-                            break;
+                    var path = Text.RelativePath(diagnostic.Path, currentDirectory);
+                    var message = Text.StripHint(diagnostic.Message);
+                    var where = string.Create(CultureInfo.InvariantCulture, $"{path}:{diagnostic.Line}  {message}");
+                    var uniqueSite = string.Create(CultureInfo.InvariantCulture, $"{rule.Id}:{path}:{diagnostic.Line}:{diagnostic.Column}  {message}");
+                    var (test, isKnownProject, relativeProject) = diagnostic.Project switch {
+                        Some<string> project when projectIsTest.TryGetValue(project.Value, out var knownIsTest) =>
+                            (knownIsTest, true, (Option<string>)new Some<string>(Text.RelativePath(project.Value, currentDirectory))),
+                        Some<string> project =>
+                            (false, false, (Option<string>)new Some<string>(Text.RelativePath(project.Value, currentDirectory))),
+                        None => (false, false, (Option<string>)new None()),
+                    };
+                    if (!isKnownProject) {
+                        unknown.Add(uniqueSite);
                     }
 
                     if (test && skipTests) {
@@ -327,16 +495,26 @@ internal static partial class BuildAnalysis {
                         findings[rule.Id] = set;
                     }
 
-                    var lineNumber = int.TryParse(lineText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedLine) ? parsedLine : 0;
-                    var colNumber = int.TryParse(colText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedCol) ? parsedCol : 0;
-                    set.Add(new FindingPlace(test, path, lineNumber, colNumber, where));
+                    var entry = new FindingEntry(
+                        rule.Id,
+                        diagnostic.Severity,
+                        path,
+                        diagnostic.Line,
+                        diagnostic.Column,
+                        diagnostic.EndLine,
+                        diagnostic.EndColumn,
+                        message,
+                        relativeProject,
+                        test);
+                    set.Add(new FindingPlace(entry, where));
                     break;
             }
         }
 
         var output = new StringBuilder();
         var total = findings.Values.Sum(static set => set.Count);
-        var inTests = findings.Values.Sum(static set => set.Count(static entry => entry.Test));
+        var inTests = findings.Values.Sum(static set => set.Count(static entry => entry.Entry.IsTest));
+        var inSource = total - inTests;
         if (total == 0) {
             if (skipTests && skipped.Count > 0) {
                 output.Append(rebuilt
@@ -350,7 +528,7 @@ internal static partial class BuildAnalysis {
         } else {
             var split = skipTests
                 ? string.Create(CultureInfo.InvariantCulture, $"{skipped.Count} in test projects skipped")
-                : string.Create(CultureInfo.InvariantCulture, $"{total - inTests} in source projects, {inTests} in test projects; --skip-tests hides those");
+                : string.Create(CultureInfo.InvariantCulture, $"{inSource} in source projects, {inTests} in test projects; --skip-tests hides those");
             output.Append(string.Create(CultureInfo.InvariantCulture, $"Ward: {total} finding(s) of {findings.Count} rule(s) ({split}).\n\n"));
         }
 
@@ -358,10 +536,20 @@ internal static partial class BuildAnalysis {
             output.Append(string.Create(CultureInfo.InvariantCulture, $"{unknown.Count} finding(s) name no project file Ward could read (the `[...proj]` at the end of a build line), so --skip-tests kept them.\n\n"));
         }
 
+        var ruleGroups = ImmutableArray.CreateBuilder<RuleGroup>();
         foreach (var rule in Catalog.Rules) {
             if (!findings.TryGetValue(rule.Id, out var places)) {
                 continue;
             }
+
+            var groupFindings = places.Select(static place => place.Entry).ToImmutableArray();
+            ruleGroups.Add(new RuleGroup(
+                rule.Id,
+                rule.Title,
+                Text.Level(rule.Level),
+                groupFindings,
+                rule.Fix,
+                rule.Silent));
 
             var countLabel = places.Count == 1
                 ? "1 place"
@@ -383,20 +571,48 @@ internal static partial class BuildAnalysis {
                 .Append('\n');
         }
 
-        return new(output.ToString(), total);
+        return new(
+            output.ToString(),
+            total,
+            inSource,
+            inTests,
+            skipped.Count,
+            unknown.Count,
+            ruleGroups.ToImmutable(),
+            ImmutableSortedDictionary.Create<string, int>(StringComparer.Ordinal).SetItems(otherIds));
     }
 
-    public static CommandOutput SummarizeCheck(
+    public static CheckReport SummarizeCheck(
         ImmutableArray<string> lines,
+        int buildExitCode,
+        string currentDirectory,
+        bool skipTests,
+        ImmutableDictionary<string, bool> projectIsTest) =>
+        SummarizeCheck(
+            lines,
+            ParseConsoleDiagnostics(lines),
+            ParseConsoleRuns(lines),
+            "console",
+            buildExitCode,
+            currentDirectory,
+            skipTests,
+            projectIsTest);
+
+    public static CheckReport SummarizeCheck(
+        ImmutableArray<string> consoleLines,
+        ImmutableArray<DiagnosticRecord> diagnostics,
+        ImmutableArray<RanRecord> runs,
+        string source,
         int buildExitCode,
         string currentDirectory,
         bool skipTests,
         ImmutableDictionary<string, bool> projectIsTest) {
         var error = new StringBuilder();
+        var buildErrors = ImmutableArray<string>.Empty;
         if (buildExitCode == 0) {
             error.Append("ward check: build succeeded.\n");
         } else {
-            var cleaned = lines.Select(static line => CleanLine(line)).ToImmutableArray();
+            var cleaned = consoleLines.Select(static line => CleanLine(line)).ToImmutableArray();
             var failed = cleaned
                 .Where(static line => StructuredErrorLine().IsMatch(line) &&
                     !(BuildLine().Match(SplitProjectSuffix(line).Text) is { Success: true } m &&
@@ -423,33 +639,28 @@ internal static partial class BuildAnalysis {
             var projectSummary = projects.IsEmpty ? "see the lines below" : string.Join(", ", projects);
             error.Append(string.Create(CultureInfo.InvariantCulture,
                 $"ward check: build FAILED (exit {buildExitCode}). Projects with errors: {projectSummary}. Their code and the code of projects that depend on them was not analyzed.\n"));
-            foreach (var line in failed.Take(10)) {
-                error.Append(string.Create(CultureInfo.InvariantCulture, $"  {Text.RelativePath(line, currentDirectory)}\n"));
+            var topErrors = failed.Take(10).Select(line => Text.RelativePath(line, currentDirectory)).ToImmutableArray();
+            buildErrors = topErrors;
+            foreach (var line in topErrors) {
+                error.Append(string.Create(CultureInfo.InvariantCulture, $"  {line}\n"));
             }
         }
 
         var ranFilesByProject = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var raw in lines) {
-            var (body, projectOpt) = SplitProjectSuffix(CleanLine(raw));
-            var match = RanLine().Match(body);
-            if (!match.Success) {
-                continue;
-            }
-
-            var files = int.TryParse(match.Groups["files"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : 0;
-            var key = projectOpt switch {
+        foreach (var run in runs) {
+            var key = run.Project switch {
                 Some<string> path => path.Value,
-                None => match.Groups["project"].Value,
+                None => run.AssemblyName,
             };
-            if (!ranFilesByProject.TryGetValue(key, out var existing) || files > existing) {
-                ranFilesByProject[key] = files;
+            if (!ranFilesByProject.TryGetValue(key, out var existing) || run.Files > existing) {
+                ranFilesByProject[key] = run.Files;
             }
         }
 
         var ranCount = ranFilesByProject.Count;
         var ranFiles = ranFilesByProject.Values.Sum();
 
-        var report = RenderWhyReport(lines, currentDirectory, skipTests, rebuilt: true, projectIsTest);
+        var report = RenderWhyReport(diagnostics, currentDirectory, skipTests, rebuilt: true, projectIsTest);
         var exitCode = (buildExitCode == 0, report.FindingCount > 0, ranCount > 0) switch {
             (true, false, true) => 0,
             (true, true, _) => 1,
@@ -468,7 +679,16 @@ internal static partial class BuildAnalysis {
         }
 
         output.Append(report.Output);
-        return new(output.ToString(), error.ToString(), exitCode);
+        return new(
+            output.ToString(),
+            error.ToString(),
+            exitCode,
+            buildExitCode == 0,
+            ranCount,
+            ranFiles,
+            source,
+            report,
+            buildErrors);
     }
 
     private static string FileNameOf(string path) {

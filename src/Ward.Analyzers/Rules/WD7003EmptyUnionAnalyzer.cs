@@ -19,7 +19,7 @@ public sealed class WD7003EmptyUnionAnalyzer : WardAnalyzer {
         if (value.IsImplicit ||
             value is IObjectCreationOperation and not
                 { Constructor: { IsImplicitlyDeclared: true, Parameters.Length: 0 }, Initializer: null or { Initializers.IsEmpty: true } } ||
-            value.Type is not INamedTypeSymbol { TypeKind: TypeKind.Struct, IsUnion: true } union ||
+            TargetUnion(value) is not { } union ||
             !UnionCases.IsDeclaredAsUnion(union, context.CancellationToken) ||
             HasNullCase(union) ||
             IsUnusedOutput(value)) {
@@ -27,6 +27,48 @@ public sealed class WD7003EmptyUnionAnalyzer : WardAnalyzer {
         }
 
         context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7003, value.Syntax.GetLocation(), UnionCases.Spell(union, value)));
+    }
+
+    private static INamedTypeSymbol? TargetUnion(IOperation value) {
+        if (value.Type is INamedTypeSymbol { TypeKind: TypeKind.Struct, IsUnion: true } direct) {
+            return direct;
+        }
+
+        // `b ? new Cat() : default` targeting `Pet` binds `default` as `(Cat)null` and converts the conditional
+        // to `Pet`, still producing an empty union (`Value == null`). Value-type branches (e.g. `int`) hold a real case.
+        if (value is not IDefaultValueOperation || value.Type?.IsReferenceType != true) {
+            return null;
+        }
+
+        INamedTypeSymbol? union = null;
+        var current = value;
+        while (current.Parent is { } parent) {
+            if (parent is IParenthesizedOperation or ISwitchExpressionArmOperation) {
+                current = parent;
+            } else if (parent is IConditionalOperation conditional && (conditional.WhenTrue == current || conditional.WhenFalse == current)) {
+                current = parent;
+            } else if (parent is ISwitchExpressionOperation switchExpr && switchExpr.Value != current) {
+                current = parent;
+            } else if (parent is ICoalesceOperation coalesce && coalesce.WhenNull == current) {
+                current = parent;
+            } else if (parent is IConversionOperation conversion) {
+                if (conversion.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T }) {
+                    return null;
+                }
+
+                if (conversion.Type is INamedTypeSymbol { TypeKind: TypeKind.Struct, IsUnion: true } converted) {
+                    union = converted;
+                } else if (union is not null || conversion.Type?.IsReferenceType != true) {
+                    break;
+                }
+
+                current = parent;
+            } else {
+                break;
+            }
+        }
+
+        return union;
     }
 
     // `union Reading(double, string?)` or `union Reading(double, int?)`: null is one of its cases, and the compiler asks each switch for it.
