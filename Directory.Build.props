@@ -15,6 +15,11 @@
     <ArtifactsPath>$(MSBuildThisFileDirectory)artifacts</ArtifactsPath>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(ContinuousIntegrationBuild)' == 'true' OR '$(Configuration)' == 'Release'">
+    <TreatWarningsAsErrors Condition="'$(TreatWarningsAsErrors)' == ''">true</TreatWarningsAsErrors>
+    <MSBuildTreatWarningsAsErrors Condition="'$(MSBuildTreatWarningsAsErrors)' == ''">true</MSBuildTreatWarningsAsErrors>
+  </PropertyGroup>
+
   <!-- ANcpLua.NET.Sdk 6.1 installs the published ANcpLua.Ward in every C# project; here the analyzer is built from
        source, so the published one stays off (the SDK leaves out the project that packs ANcpLua.Ward itself). -->
   <PropertyGroup>
