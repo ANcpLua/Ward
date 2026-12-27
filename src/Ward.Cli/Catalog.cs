@@ -468,7 +468,7 @@ internal static class Catalog {
             Level: Level.Warning,
             Title: "Name the cases of a union instead of catching them all",
             Message: "A case added to '{0}' later lands here and the compiler says nothing; {1}",
-            Catches: "An arm or label of a `switch` over a C# 15 `union` or `closed` class that would also take a case that does not exist yet: `_`, `default:`, `var x`, `{ }`, `object`, `not Cat`, a base type every case has, or any combination that comes to the same.",
+            Catches: "An arm or label of a `switch` over a C# 15 `union` (including its `object`/`object?` `Value` property via `.Value`, `?.Value`, or a cast to `IUnion`) or `closed` class that would also take a case that does not exist yet: `_`, `default:`, `var x`, `{ }`, `object`, `not Cat`, a base type every case has, or any combination that comes to the same.",
             Why: "The compiler lists every `switch` expression that misses a new case (CS8509), and that list is how an agent finds the places to change. An agent writes `_ => ...` to make CS8509 go away, and from then on the next case is handled by code written for the others. `_ => throw` hides it as well: what could be a build error becomes an exception at run time.",
             Bad: """
                  public union Pet(Cat, Dog, Fish);
@@ -482,7 +482,7 @@ internal static class Catalog {
                 "Where the message says that other arms take a case in part, write the part that is left, such as `Order { Paid: false }`. If the part is a union itself, name its cases too: `Order { Payment: Cash or Transfer }`.",
                 "If a listed case cannot arrive there, give it an arm of its own that throws `UnreachableException`.",
             ],
-            Silent: "Test projects, which expect one case and need not know the next. An arm with a `when` guard, because the compiler still asks for one that takes the rest. Arms that only together take everything (`{ Paid: true }` and `{ Paid: false }`)."),
+            Silent: "Test projects, which expect one case and need not know the next. An arm with a `when` guard, because the compiler still asks for one that takes the rest. Arms that only together take everything (`{ Paid: true }` and `{ Paid: false }`). Reads of `Value` inside the union's own type."),
         new(
             Id: "WD7002",
             OldId: "",
@@ -491,7 +491,7 @@ internal static class Catalog {
             Level: Level.Warning,
             Title: "Give each case of a union a label in a switch statement",
             Message: "This switch does nothing for {1} of '{0}', and the compiler checks only switch expressions; add an unguarded label for each{2}",
-            Catches: "A `switch` statement over a C# 15 `union`, `closed` class, constrained type parameter or upcast union with a case that no unguarded label handles, and without a label that takes all the rest.",
+            Catches: "A `switch` statement over a C# 15 `union` (including its `object`/`object?` `Value` property via `.Value`, `?.Value`, or a cast to `IUnion`), `closed` class, constrained type parameter or upcast union with a case that no unguarded label handles, and without a label that takes all the rest.",
             Why: "The compiler checks a `switch` expression for missing cases and says nothing about a `switch` statement. An agent that adds a case or guards the only label for a case sees a green build while the statement silently skips unhandled values.",
             Bad: """
                  public union Pet(Cat, Dog);
@@ -505,7 +505,7 @@ internal static class Catalog {
                 "Where nothing is to do, write that down: `case Dog: break;`.",
                 "If switching behind an upcast to `object` or an interface, switch on the union value itself.",
             ],
-            Silent: "Test projects. A statement with `default:` or another label that takes everything; WD7001 looks at that one. A `switch` expression, which the compiler checks."),
+            Silent: "Test projects. A statement with `default:` or another label that takes everything; WD7001 looks at that one. A `switch` expression, which the compiler checks. Reads of `Value` inside the union's own type."),
         new(
             Id: "WD7003",
             OldId: "",
@@ -560,7 +560,7 @@ internal static class Catalog {
             Level: Level.Warning,
             Title: "Match union cases in a switch",
             Message: "Pick the case of '{0}' in a switch that names every case instead of testing for one with 'is' or 'as'",
-            Catches: "An `is` expression whose pattern names a type, or an `as` expression, applied to a C# 15 `union` or `closed` class outside a `switch`.",
+            Catches: "An `is` expression whose pattern names a type, or an `as` expression, applied to a C# 15 `union`, its `object`/`object?` `Value` property (also through `?.` or a cast to `IUnion`), or a `closed` class outside a `switch`.",
             Why: "`if (payment is CardPayment)` or `payment as CardPayment` ignores every other case and stays silent when a new case is added to the union later.",
             Bad: """
                  public union Pet(Cat, Dog);
@@ -572,7 +572,7 @@ internal static class Catalog {
             Fix: [
                 "Replace the `is` or `as` test with a `switch` expression or `switch` statement that handles every case of the union.",
             ],
-            Silent: "Test projects, `is null` / `is not null` checks, and patterns that do not test a case type."),
+            Silent: "Test projects, `is null` / `is not null` checks, `choice.Value is object` (null test on `Value`), reads of `Value` inside the union's own type, `Value` copied into a local first, and patterns that do not name a type."),
         new(
             Id: "WD8101",
             OldId: "",

@@ -212,7 +212,7 @@ internal static class Descriptors {
         category: "Unions",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "An arm or label of a `switch` over a C# 15 `union` or `closed` class that would also take a case that does not exist yet: `_`, `default:`, `var x`, `{ }`, `object`, `not Cat`, a base type every case has, or any combination that comes to the same. Fix: Replace the pattern with the one the message gives; it can be pasted as it is. A `default:` label becomes `case Dog or Fish or null:`. `null` is the union that holds no case (`default`, or `FirstOrDefault()` of an empty list).",
+        description: "An arm or label of a `switch` over a C# 15 `union` (including its `object`/`object?` `Value` property via `.Value`, `?.Value`, or a cast to `IUnion`) or `closed` class that would also take a case that does not exist yet: `_`, `default:`, `var x`, `{ }`, `object`, `not Cat`, a base type every case has, or any combination that comes to the same. Fix: Replace the pattern with the one the message gives; it can be pasted as it is. A `default:` label becomes `case Dog or Fish or null:`. `null` is the union that holds no case (`default`, or `FirstOrDefault()` of an empty list).",
         helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD7001.md");
 
     /// <summary>WD7002: Give each case of a union a label in a switch statement.</summary>
@@ -223,7 +223,7 @@ internal static class Descriptors {
         category: "Unions",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A `switch` statement over a C# 15 `union`, `closed` class, constrained type parameter or upcast union with a case that no unguarded label handles, and without a label that takes all the rest. Fix: Add an unguarded `case` label for each case the message lists, with what the code should do for it.",
+        description: "A `switch` statement over a C# 15 `union` (including its `object`/`object?` `Value` property via `.Value`, `?.Value`, or a cast to `IUnion`), `closed` class, constrained type parameter or upcast union with a case that no unguarded label handles, and without a label that takes all the rest. Fix: Add an unguarded `case` label for each case the message lists, with what the code should do for it.",
         helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD7002.md");
 
     /// <summary>WD7003: Create a union from one of its cases.</summary>
@@ -256,7 +256,7 @@ internal static class Descriptors {
         category: "Unions",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "An `is` expression whose pattern names a type, or an `as` expression, applied to a C# 15 `union` or `closed` class outside a `switch`. Fix: Replace the `is` or `as` test with a `switch` expression or `switch` statement that handles every case of the union.",
+        description: "An `is` expression whose pattern names a type, or an `as` expression, applied to a C# 15 `union`, its `object`/`object?` `Value` property (also through `?.` or a cast to `IUnion`), or a `closed` class outside a `switch`. Fix: Replace the `is` or `as` test with a `switch` expression or `switch` statement that handles every case of the union.",
         helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD7005.md");
 
     /// <summary>WD8101: Return a value in place of void in the functional core.</summary>

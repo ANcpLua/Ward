@@ -54,10 +54,10 @@ Ward rules for C# you write. General and union rules report as warnings, and `[W
   reports: A `record` or `record struct` that declares an instance property, primary constructor parameter or field of a `System.Collections.Immutable` collection type (`ImmutableArray<T>`, `ImmutableList<T>`, `ImmutableHashSet<T>`, `ImmutableSortedSet<T>`, `ImmutableDictionary<TKey, TValue>`, `ImmutableSortedDictionary<TKey, TValue>`, `ImmutableQueue<T>`, `ImmutableStack<T>`, and their `IImmutable*` interfaces) without declaring its own `Equals` method.
   instead: Declare `Equals` and `GetHashCode` on the record comparing the collection by elements (`SequenceEqual` or `AsSpan().SequenceEqual` for ordered collections, `SetEquals` for sets, `Count` and key-value lookup for dictionaries).
 - WD7001 Name the cases of a union instead of catching them all
-  reports: An arm or label of a `switch` over a C# 15 `union` or `closed` class that would also take a case that does not exist yet: `_`, `default:`, `var x`, `{ }`, `object`, `not Cat`, a base type every case has, or any combination that comes to the same.
+  reports: An arm or label of a `switch` over a C# 15 `union` (including its `object`/`object?` `Value` property via `.Value`, `?.Value`, or a cast to `IUnion`) or `closed` class that would also take a case that does not exist yet: `_`, `default:`, `var x`, `{ }`, `object`, `not Cat`, a base type every case has, or any combination that comes to the same.
   instead: Replace the pattern with the one the message gives; it can be pasted as it is.
 - WD7002 Give each case of a union a label in a switch statement
-  reports: A `switch` statement over a C# 15 `union`, `closed` class, constrained type parameter or upcast union with a case that no unguarded label handles, and without a label that takes all the rest.
+  reports: A `switch` statement over a C# 15 `union` (including its `object`/`object?` `Value` property via `.Value`, `?.Value`, or a cast to `IUnion`), `closed` class, constrained type parameter or upcast union with a case that no unguarded label handles, and without a label that takes all the rest.
   instead: Add an unguarded `case` label for each case the message lists, with what the code should do for it.
 - WD7003 Create a union from one of its cases
   reports: `default`, `default(Pet)`, `new Pet()` and `new()` where the type is a C# 15 `union` or custom `[Union]` struct with an auto-property `Value`, also as the default value of a parameter.
@@ -66,7 +66,7 @@ Ward rules for C# you write. General and union rules report as warnings, and `[W
   reports: A direct subtype of a C# 15 `closed` class or record that carries neither `sealed` nor `closed`.
   instead: Add `sealed` to a leaf case.
 - WD7005 Match union cases in a switch
-  reports: An `is` expression whose pattern names a type, or an `as` expression, applied to a C# 15 `union` or `closed` class outside a `switch`.
+  reports: An `is` expression whose pattern names a type, or an `as` expression, applied to a C# 15 `union`, its `object`/`object?` `Value` property (also through `?.` or a cast to `IUnion`), or a `closed` class outside a `switch`.
   instead: Replace the `is` or `as` test with a `switch` expression or `switch` statement that handles every case of the union.
 - WD8101 Return a value in place of void in the functional core
   reports: Inside `[Ward.FunctionalCore]`, a `void` method, operator, local function, delegate declaration, `Action`-style delegate type, or lambda becoming a `void` delegate.

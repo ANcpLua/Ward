@@ -20,6 +20,84 @@ public sealed class Wd7002Tests(TestContext testContext)
                                   """;
 
     [TestMethod]
+    public Task WD7002_SwitchOverWhatTheValuePropertyHolds_ReportsOnlyTheMissingCase()
+    {
+        return VerifyAsync("""
+                           #nullable enable
+                           public union Held(string, int);
+
+                           public static class Area
+                           {
+                               public static int All(Held held)
+                               {
+                                   switch (held.Value)
+                                   {
+                                       case string: return 1;
+                                       case int: return 2;
+                                   }
+
+                                   return 0;
+                               }
+
+                               public static int One(Held held)
+                               {
+                                   {|WD7002:switch|} (held.Value)
+                                   {
+                                       case string: return 1;
+                                   }
+
+                                   return 0;
+                               }
+
+                               public static int BoxedAll(Held held)
+                               {
+                                   switch (((System.Runtime.CompilerServices.IUnion)held).Value)
+                                   {
+                                       case string: return 1;
+                                       case int: return 2;
+                                   }
+
+                                   return 0;
+                               }
+
+                               public static int BoxedOne(Held held)
+                               {
+                                   {|WD7002:switch|} (((System.Runtime.CompilerServices.IUnion)held).Value)
+                                   {
+                                       case string: return 1;
+                                   }
+
+                                   return 0;
+                               }
+                           }
+                           """);
+    }
+
+    [TestMethod]
+    public Task WD7002_UnionReadingValueOfItsOwnType_NoReport()
+    {
+        return VerifyAsync("""
+                           #nullable enable
+                           [System.Runtime.CompilerServices.Union]
+                           public sealed class Text : System.Runtime.CompilerServices.IUnion
+                           {
+                               public Text(string value) => Value = value;
+                               public Text(int value) => Value = value;
+                               public object? Value { get; }
+                               public int Kind()
+                               {
+                                   switch (Value)
+                                   {
+                                       case string: return 1;
+                                   }
+
+                                   return 0;
+                               }
+                           }
+                           """);
+    }
+
+    [TestMethod]
     public Task WD7002_SwitchStatementOverClosedConstraintMissingCase_Reports()
     {
         return VerifyAsync("""

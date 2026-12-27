@@ -62,15 +62,31 @@ internal sealed class UnionCases {
 
     /// <summary>The cases a switched value can be, or null when it is no union.</summary>
     public static UnionCases? Of(IOperation value, Compilation compilation, CancellationToken cancellationToken) {
-        var holder = value is IPropertyReferenceOperation { Property: { Name: "Value", ContainingType.IsUnion: true } } read ? read.Instance : null;
+        var holder = value is IPropertyReferenceOperation { Property: { Name: "Value", Type.SpecialType: SpecialType.System_Object, ContainingType.IsUnion: true } } read ? read.Instance : null;
         if (ImmutableCollections.UnwrapNullable((holder ?? value).Type) is not INamedTypeSymbol named ||
             DirectCases(named, cancellationToken) is not { } direct) {
+            return null;
+        }
+
+        if (holder is not null && IsInside(value, named, cancellationToken)) {
             return null;
         }
 
         var (leaves, all) = CollectCases(direct, cancellationToken);
         var canBeEmpty = ComputeCanBeEmpty(named, cancellationToken);
         return new UnionCases(compilation, named, leaves, all, canBeEmpty, holder is not null);
+    }
+
+    private static bool IsInside(IOperation operation, INamedTypeSymbol type, CancellationToken cancellationToken) {
+        cancellationToken.ThrowIfCancellationRequested();
+        var symbol = operation.SemanticModel?.GetEnclosingSymbol(operation.Syntax.SpanStart, cancellationToken);
+        for (var containing = symbol?.ContainingType; containing is not null; containing = containing.ContainingType) {
+            if (SymbolEqualityComparer.Default.Equals(containing.OriginalDefinition, type.OriginalDefinition)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool ComputeCanBeEmpty(INamedTypeSymbol type, CancellationToken cancellationToken) {

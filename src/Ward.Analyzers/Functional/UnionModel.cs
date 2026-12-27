@@ -61,7 +61,17 @@ internal sealed class UnionModel(Compilation compilation)
         return best;
     }
 
+    /// <summary>The union an expression stands for: itself, upcast, or read through its <c>Value</c>.</summary>
     public Union? GetUnionOfExpression(IOperation value, CancellationToken cancellationToken)
+    {
+        while (GetValueHolder(ValueBeforeUpcast(value), cancellationToken) is { } holder)
+            value = holder;
+
+        return GetUnionOfUpcast(value, cancellationToken);
+    }
+
+    /// <summary>The union an expression keeps its identity as through upcasts; <c>Value</c> is another object.</summary>
+    public Union? GetUnionOfUpcast(IOperation value, CancellationToken cancellationToken)
     {
         var union = GetUnionType(value.Type, cancellationToken);
         while (GetUpcastOperand(value) is { } operand)
@@ -71,6 +81,54 @@ internal sealed class UnionModel(Compilation compilation)
         }
 
         return union;
+    }
+
+    /// <summary>
+    ///     The union whose <c>Value</c> an expression reads: a test on what the property holds picks a case of that
+    ///     union. A union reading a <c>Value</c> of its own type is implementing itself, so that does not count.
+    /// </summary>
+    private IOperation? GetValueHolder(IOperation value, CancellationToken cancellationToken)
+    {
+        var read = value;
+        while (read is IConditionalAccessOperation access)
+            read = access.WhenNotNull;
+
+        if (read is not IPropertyReferenceOperation
+            {
+                Property: { Name: "Value", Type.SpecialType: SpecialType.System_Object }, Instance: { } instance
+            })
+            return null;
+
+        // Behind `?.` on an IUnion the instance stands for the receiver, whose type names the union.
+        var holder = ValueBeforeUpcast(instance);
+        if (GetUnionType(holder.Type, cancellationToken) is null
+            && holder is IConditionalAccessInstanceOperation placeholder && GetReceiver(placeholder) is { } receiver)
+            holder = ValueBeforeUpcast(receiver);
+
+        return GetUnionType(holder.Type, cancellationToken) is { BySubtypes: false } union
+               && !IsInside(value, union.Type, cancellationToken)
+            ? holder
+            : null;
+    }
+
+    private static IOperation? GetReceiver(IOperation placeholder)
+    {
+        for (var child = placeholder; child.Parent is { } parent; child = parent)
+            if (parent is IConditionalAccessOperation access && access.WhenNotNull == child)
+                return access.Operation;
+
+        return null;
+    }
+
+    private static bool IsInside(IOperation operation, INamedTypeSymbol type, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var symbol = operation.SemanticModel?.GetEnclosingSymbol(operation.Syntax.SpanStart, cancellationToken);
+        for (var containing = symbol?.ContainingType; containing is not null; containing = containing.ContainingType)
+            if (SymbolEqualityComparer.Default.Equals(containing.OriginalDefinition, type.OriginalDefinition))
+                return true;
+
+        return false;
     }
 
     /// <summary>Finds the original value through parentheses, upcasts and boxing.</summary>

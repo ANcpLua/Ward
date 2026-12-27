@@ -26,6 +26,51 @@ public sealed class Wd7001Tests(TestContext testContext)
     // Switch expressions: every catch-all form of the catalog row.
 
     [TestMethod]
+    public Task WD7001_CatchAllOverWhatTheValuePropertyHolds_Reports()
+    {
+        return VerifyAsync("""
+                           #nullable enable
+                           public union Held(string, int);
+
+                           public static class Area
+                           {
+                               public static int Size(Held held) => held.Value switch
+                               {
+                                   string text => text.Length,
+                                   {|WD7001:_|} => 0
+                               };
+
+                               public static int Nullable(Held? held) => held?.Value switch
+                               {
+                                   string text => text.Length,
+                                   {|WD7001:_|} => 0
+                               };
+
+                               public static int Boxed(Held held) => ((System.Runtime.CompilerServices.IUnion)held).Value switch
+                               {
+                                   string text => text.Length,
+                                   {|WD7001:_|} => 0
+                               };
+                           }
+                           """);
+    }
+
+    [TestMethod]
+    public Task WD7001_UnionReadingValueOfItsOwnType_NoReport()
+    {
+        return VerifyAsync("""
+                           #nullable enable
+                           [System.Runtime.CompilerServices.Union]
+                           public sealed class Text : System.Runtime.CompilerServices.IUnion
+                           {
+                               public Text(string value) => Value = value;
+                               public object? Value { get; }
+                               public int Length() => Value switch { string s => s.Length, _ => 0 };
+                           }
+                           """);
+    }
+
+    [TestMethod]
     public Task WD7001_DiscardArm_Reports()
     {
         return VerifyAsync("""

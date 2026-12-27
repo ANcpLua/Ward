@@ -8,6 +8,20 @@ namespace Ward.Functional.Tests.Rules;
 public sealed class Wd8601Tests(TestContext testContext)
 {
     [TestMethod]
+    public Task WD8601_TypeTestOnWhatAUnionsValuePropertyHolds_Reports()
+    {
+        return VerifyAsync("""
+                           public union Held(string, int);
+
+                           [Ward.FunctionalCore]
+                           public static class Inspect
+                           {
+                               public static bool IsText(Held held) => held.Value {|WD8601:is|} string;
+                           }
+                           """);
+    }
+
+    [TestMethod]
     public Task WD8601_IsKeywordOnValueOfT_Reports()
     {
         return VerifyAsync("""

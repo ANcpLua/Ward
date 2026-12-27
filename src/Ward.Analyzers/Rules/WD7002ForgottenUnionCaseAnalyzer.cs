@@ -38,7 +38,8 @@ public sealed class WD7002ForgottenUnionCaseAnalyzer : WardAnalyzer {
             return;
         }
 
-        var behindCast = switched is null && !union.BySubtypes;
+        var behindCast = switched is null && !union.BySubtypes
+                                          && unions.GetUnionOfUpcast(statement.Value, cancellationToken) is not null;
         var patterns = ImmutableArray.CreateBuilder<IPatternOperation>();
         foreach (var section in statement.Cases) {
             foreach (var clause in section.Clauses) {

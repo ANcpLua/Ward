@@ -15,6 +15,11 @@
   whose most derived class constraint, including constraints inherited through other type parameters, is closed
   and has a complete case list. A union value that a cast or an implicit conversion turned
   into a base type, an interface or `object` at the head of a `switch`, `is` or `as` still counts as that union value.
+  For `WD7001`, `WD7002` and `WD7005`, reading an `object`/`object?` `Value` property of an `ITypeSymbol.IsUnion`
+  type (or `Nullable<T>` of one)—including through `?.` or a cast/upcast to `IUnion`—also counts as that union
+  value, except where code inside the union's own type reads it. Plain `closed` classes, constrained type
+  parameters (including `V where V : Link<int>`), bare `IUnion` values, and a `Value` copied into a local first
+  are not followed.
 - A closed class can be a hand-written union as well. A value of that type is matched by what it holds, so its
   cases are its `UnionCaseTypes`. As a case of another union, and as the constraint of a type parameter, it stands
   for its direct subtypes: a value of `V where V : Link<int>` is one of the subtypes of `Link<int>`.

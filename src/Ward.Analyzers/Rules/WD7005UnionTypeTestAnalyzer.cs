@@ -43,6 +43,11 @@ public sealed class WD7005UnionTypeTestAnalyzer : DiagnosticAnalyzer
         if (value is null || unions.GetUnionOfExpression(value, context.CancellationToken) is not { } union)
             return;
 
+        // `choice.Value is object` asks for null and picks no case.
+        if (TestedType(operation) is { SpecialType: SpecialType.System_Object }
+            && unions.GetUnionOfUpcast(value, context.CancellationToken) is null)
+            return;
+
         // An is-expression without designation can have an implicit pattern spanning the whole expression.
         var pattern = operation.Syntax switch
         {
@@ -53,6 +58,14 @@ public sealed class WD7005UnionTypeTestAnalyzer : DiagnosticAnalyzer
         if (pattern is not null && !pattern.Span.IsEmpty)
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7005, pattern.GetLocation(), union.Type.Name));
     }
+
+    private static ITypeSymbol? TestedType(IOperation operation) => operation switch
+    {
+        IIsTypeOperation test => test.TypeOperand,
+        IIsPatternOperation { Pattern: ITypePatternOperation type } => type.MatchedType,
+        IIsPatternOperation { Pattern: IDeclarationPatternOperation declaration } => declaration.MatchedType,
+        _ => null
+    };
 
     private static bool NamesType(IPatternOperation pattern) => pattern switch
     {

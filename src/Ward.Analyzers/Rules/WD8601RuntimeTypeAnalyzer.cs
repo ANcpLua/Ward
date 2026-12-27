@@ -95,7 +95,7 @@ public sealed class WD8601RuntimeTypeAnalyzer : DiagnosticAnalyzer
         IOperation value, ITypeSymbol? tested, UnionModel unions, CancellationToken cancellationToken)
     {
         return IsHiddenOperand(value, unions, cancellationToken)
-               && unions.GetUnionOfExpression(value, cancellationToken) is null
+               && unions.GetUnionOfUpcast(value, cancellationToken) is null
                && !IsNullCheck(WrittenOperand(value)?.Type, tested, unions);
     }
 
@@ -117,7 +117,7 @@ public sealed class WD8601RuntimeTypeAnalyzer : DiagnosticAnalyzer
 
         // Logical patterns keep testing the same value. A positional or property subpattern has its own input.
         return GoverningPatternValue(pattern) is not { } value
-               || (unions.GetUnionOfExpression(value, cancellationToken) is null && !IsContractParameter(value, unions));
+               || (unions.GetUnionOfUpcast(value, cancellationToken) is null && !IsContractParameter(value, unions));
     }
 
     private static bool IsInSwitchPattern(IPatternOperation pattern)
