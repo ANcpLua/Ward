@@ -21,8 +21,9 @@ src/Ward.Analyzers/UnionCases.cs   what a pattern over a union takes, asked by W
 src/Ward.Analyzers/Functional/     functional-core engine (purity, reach, guards, union model, `MemberTable.tsv`)
 src/Ward.Analyzers/Descriptors.g.cs   generated: one DiagnosticDescriptor per rule, plus WD0000 (below)
 src/Ward.Analyzers/WardProbeAnalyzer.cs  WD0000, not a rule: "Ward ran on X (N files)" when WardCheck=true
+src/Ward.Analyzers/WardAttributesGenerator.cs   incremental generator emitting [Embedded] [Ward.FunctionalCore] via AddEmbeddedAttributeDefinition()
 src/Ward.Analyzers/buildTransitive/   `ANcpLua.Ward.props` (WardCheck + `<Ward>off</Ward>`), `ANcpLua.Ward.targets`,
-                                   `sources/WardAttributes.cs` (`[Embedded]` `[Ward.FunctionalCore]`), `sources/WardTypes.cs` (opt-in via `<WardTypes>true</WardTypes>`)
+                                   `sources/WardTypes.cs` (opt-in via `<WardTypes>true</WardTypes>`)
 scripts/member_table.py, member_candidates.py, member_hand_candidates.tsv   member-table verifier against the pinned SDK
 docs/rules.md, docs/rules/WD####.md   generated: index with the AL mapping, one page per rule
 docs/brief.md                      generated: `ward brief` as a file, packed into ANcpLua.Ward for agents without the CLI
@@ -104,7 +105,8 @@ heavy dotnet test --solution Ward.slnx -c Release --no-build
 
 The build takes ANcpLua.NET.Sdk, MSTest.Sdk and the .NET SDK at the versions in `global.json`;
 `Directory.Build.props` names ANcpLua.NET.Sdk once. `Ward.Cli` dogfoods `Ward.Analyzers` directly from
-source (`OutputItemType="Analyzer"`) along with `WardAttributes.cs` and `WardTypes.cs`; `Ward.Cli.Core`
+source (`OutputItemType="Analyzer"`, with `WardAttributesGenerator` emitting `[Ward.FunctionalCore]`)
+along with `WardTypes.cs`; `Ward.Cli.Core`
 types carry `[Ward.FunctionalCore]` and are held pure by both Ward's Band 8 build rules and
 `ref effects --type 'Ward.Cli.Core.*' --pure`. The six shared `Ward.Analyzers` helper/descriptor types
 (`Ward.SyntaxFacts`, `Ward.AsyncVoid`, `Ward.SqlHoles`, `Ward.ImmutableCollections`, `Ward.UnionCases`,

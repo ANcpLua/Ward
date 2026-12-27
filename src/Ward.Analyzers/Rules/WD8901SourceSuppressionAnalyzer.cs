@@ -55,8 +55,11 @@ public sealed class WD8901SourceSuppressionAnalyzer : DiagnosticAnalyzer
             var core = new CoreDeclarations(start.Compilation);
             start.RegisterSemanticModelAction(AnalyzePragmas);
             start.RegisterSemanticModelAction(AnalyzeGeneratedFileMarks);
-            start.RegisterSyntaxNodeAction(node => AnalyzeAttribute(node, core), SyntaxKind.Attribute);
-            start.RegisterSyntaxNodeAction(node => AnalyzeGeneratedCodeAttribute(node, core), SyntaxKind.Attribute);
+            start.RegisterSyntaxNodeAction(node =>
+            {
+                AnalyzeAttribute(node, core);
+                AnalyzeGeneratedCodeAttribute(node, core);
+            }, SyntaxKind.Attribute);
         });
     }
 

@@ -3,8 +3,10 @@
 - **Core** is every type annotated `[Ward.FunctionalCore]`, the types nested inside it, and every type of an
   assembly annotated `[assembly: Ward.FunctionalCore]`. The attribute is matched by metadata name
   (`Ward.FunctionalCoreAttribute`), in source and in referenced assemblies. It applies to assemblies, classes,
-  structs, interfaces, enums and delegates. The package compiles it into the consuming project from
-  `buildTransitive/sources/WardAttributes.cs` (marked `[Microsoft.CodeAnalysis.Embedded]`).
+  structs, interfaces, enums and delegates. `WardAttributesGenerator` emits it into the consuming compilation
+  marked `[Microsoft.CodeAnalysis.Embedded]` via `AddEmbeddedAttributeDefinition()` (setting
+  `<WardNoAttributes>true</WardNoAttributes>` or defining `WARD_NO_ATTRIBUTES` omits `Ward.FunctionalCoreAttribute`
+  from `WardAttributes.g.cs`).
 - A **union** is (a) a type whose `ITypeSymbol.IsUnion` is true, or (b) a class or record with the `closed`
   modifier at a constructed type where `GetClosedDerivedTypeInfo(ct).IsComplete` is true. Its **cases** are
   (a) its `ITypeSymbol.UnionCaseTypes`, (b) its direct subtypes. A closed case with a complete case list stands
@@ -21,7 +23,7 @@
   - on direct subtypes of every closed class (outside test assemblies): `WD7004`;
   - on every union and union value in the compilation (outside test assemblies): `WD7001`, `WD7002`, `WD7003`, `WD7005`;
   - on types outside core: `WD8803`;
-  - on switches in source that reach core code: `WD8901`.
+  - on suppression switches and generated-code marks in source that reach core code: `WD8901`.
 - Where a rule applies decides its category and default severity. The rules that run on every union, `WD7001`–`WD7005`,
   have category `Unions` and severity `Warning`: they report on install in code that
   nobody marked, so a team on C# 15 can adopt them without a functional core and raise them with

@@ -1,9 +1,11 @@
 using System.Diagnostics;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 
 namespace Ward.Tests;
 
 /// <summary>Verifies zero double-reporting between general Ward rules and [Ward.FunctionalCore] rules,
-/// and verifies buildTransitive WardAttributes ([Microsoft.CodeAnalysis.Embedded]) across InternalsVisibleTo.</summary>
+/// and verifies WardAttributesGenerator ([Microsoft.CodeAnalysis.Embedded]) across InternalsVisibleTo and sibling generators.</summary>
 [TestClass]
 public sealed class WardCoreIntegrationTests(TestContext testContext) {
     private const string CoreAttr = """
@@ -19,6 +21,8 @@ public sealed class WardCoreIntegrationTests(TestContext testContext) {
             using System;
             using System.Diagnostics.CodeAnalysis;
             using System.Threading.Tasks;
+
+            [assembly: SuppressMessage("Functional", "WD8401")]
 
             [Ward.FunctionalCore]
             public sealed class Core(int count) {
@@ -55,11 +59,9 @@ public sealed class WardCoreIntegrationTests(TestContext testContext) {
     }
 
     [TestMethod]
-    public async Task EmbeddedWardAttributes_CompilesCleanlyAcrossInternalsVisibleTo() {
+    public async Task EmbeddedWardAttributes_CompilesCleanlyAcrossInternalsVisibleToAndPartialEmbeddedAttribute() {
         var repoRoot = FindRepoRoot();
-        var attrs = await File.ReadAllTextAsync(
-            Path.Combine(repoRoot, "src", "Ward.Analyzers", "buildTransitive", "sources", "WardAttributes.cs"),
-            testContext.CancellationToken);
+        var analyzerDll = typeof(WardAnalyzer).Assembly.Location;
         var types = await File.ReadAllTextAsync(
             Path.Combine(repoRoot, "src", "Ward.Analyzers", "buildTransitive", "sources", "WardTypes.cs"),
             testContext.CancellationToken);
@@ -71,16 +73,18 @@ public sealed class WardCoreIntegrationTests(TestContext testContext) {
             Directory.CreateDirectory(domainDir);
             Directory.CreateDirectory(consumerDir);
 
-            await File.WriteAllTextAsync(Path.Combine(domainDir, "WardAttributes.cs"), attrs, testContext.CancellationToken);
             await File.WriteAllTextAsync(Path.Combine(domainDir, "WardTypes.cs"), types, testContext.CancellationToken);
-            await File.WriteAllTextAsync(Path.Combine(domainDir, "Domain.csproj"), """
+            await File.WriteAllTextAsync(Path.Combine(domainDir, "Domain.csproj"), $"""
                 <Project Sdk="Microsoft.NET.Sdk">
                   <PropertyGroup>
                     <TargetFramework>net11.0</TargetFramework>
                     <Nullable>enable</Nullable>
                     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
                   </PropertyGroup>
-                  <ItemGroup><InternalsVisibleTo Include="Consumer" /></ItemGroup>
+                  <ItemGroup>
+                    <InternalsVisibleTo Include="Consumer" />
+                    <Analyzer Include="{analyzerDll}" />
+                  </ItemGroup>
                 </Project>
                 """, testContext.CancellationToken);
             await File.WriteAllTextAsync(Path.Combine(domainDir, "DomainModel.cs"), """
@@ -91,25 +95,42 @@ public sealed class WardCoreIntegrationTests(TestContext testContext) {
                 }
                 """, testContext.CancellationToken);
 
-            await File.WriteAllTextAsync(Path.Combine(consumerDir, "WardAttributes.cs"), attrs, testContext.CancellationToken);
-            await File.WriteAllTextAsync(Path.Combine(consumerDir, "Consumer.csproj"), """
+            // Consumer also compiles with a second partial EmbeddedAttribute declaration (simulating xUnit/MTP/Regex generators)
+            // plus GeneratedRegex to prove WardAttributesGenerator deduplicates EmbeddedAttribute with zero CS0260/CS0579/CS0436.
+            await File.WriteAllTextAsync(Path.Combine(consumerDir, "Consumer.csproj"), $"""
                 <Project Sdk="Microsoft.NET.Sdk">
                   <PropertyGroup>
                     <TargetFramework>net11.0</TargetFramework>
                     <Nullable>enable</Nullable>
                     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
                   </PropertyGroup>
-                  <ItemGroup><ProjectReference Include="../Domain/Domain.csproj" /></ItemGroup>
+                  <ItemGroup>
+                    <ProjectReference Include="../Domain/Domain.csproj" />
+                    <Analyzer Include="{analyzerDll}" />
+                  </ItemGroup>
                 </Project>
                 """, testContext.CancellationToken);
             await File.WriteAllTextAsync(Path.Combine(consumerDir, "ConsumerApp.cs"), """
+                using System.Text.RegularExpressions;
                 using Ward;
-                [Ward.FunctionalCore]
-                public static class ConsumerApp {
-                    public static string Read(DomainModel model) => model.First() switch {
-                        Some<string> s => s.Value,
-                        None => "empty",
-                    };
+
+                namespace Microsoft.CodeAnalysis {
+                    internal sealed partial class EmbeddedAttribute : System.Attribute { }
+                }
+
+                namespace App {
+                    [Ward.FunctionalCore]
+                    public static partial class ConsumerApp {
+                        public static string Read(DomainModel model) => model.First() switch {
+                            Some<string> s => s.Value,
+                            None => "empty",
+                        };
+                    }
+
+                    public static partial class ShellRegex {
+                        [GeneratedRegex("^[a-z]+$")]
+                        public static partial Regex Word();
+                    }
                 }
                 """, testContext.CancellationToken);
 
@@ -124,6 +145,54 @@ public sealed class WardCoreIntegrationTests(TestContext testContext) {
         } finally {
             temp.Delete(recursive: true);
         }
+    }
+
+    [TestMethod]
+    public void WardAttributesGenerator_CoexistsWithSiblingEmbeddedAttributeGenerator_AndRespectsNoAttributesSymbol() {
+        var compilation = Compiler.Compile("""
+            [Ward.FunctionalCore]
+            public sealed class PureModel {
+                public int Value { get; init; }
+            }
+            """);
+
+        var driver = CSharpGeneratorDriver.Create(
+            generators: [new WardAttributesGenerator().AsSourceGenerator(), new SiblingEmbeddedGenerator().AsSourceGenerator()],
+            parseOptions: (CSharpParseOptions)compilation.SyntaxTrees[0].Options);
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out var outputCompilation, out var generatorDiagnostics,
+            testContext.CancellationToken);
+
+        Assert.IsEmpty(generatorDiagnostics.Where(static d => d.Severity >= DiagnosticSeverity.Warning),
+            string.Join('\n', generatorDiagnostics));
+        var errors = outputCompilation.GetDiagnostics(testContext.CancellationToken)
+            .Where(static d => d.Severity == DiagnosticSeverity.Error)
+            .ToArray();
+        Assert.IsEmpty(errors, string.Join('\n', errors));
+        Assert.IsNotNull(outputCompilation.GetTypeByMetadataName("Ward.FunctionalCoreAttribute"));
+
+        // With WARD_NO_ATTRIBUTES defined, FunctionalCoreAttribute is omitted.
+        var noAttrOptions = ((CSharpParseOptions)compilation.SyntaxTrees[0].Options).WithPreprocessorSymbols("WARD_NO_ATTRIBUTES");
+        var noAttrTree = CSharpSyntaxTree.ParseText("public sealed class Plain { }", noAttrOptions, cancellationToken: testContext.CancellationToken);
+        var noAttrCompilation = compilation.RemoveAllSyntaxTrees().AddSyntaxTrees(noAttrTree);
+        var noAttrDriver = CSharpGeneratorDriver.Create(
+            generators: [new WardAttributesGenerator().AsSourceGenerator()],
+            parseOptions: noAttrOptions);
+        noAttrDriver.RunGeneratorsAndUpdateCompilation(noAttrCompilation, out var noAttrOutput, out _,
+            testContext.CancellationToken);
+        Assert.IsNull(noAttrOutput.GetTypeByMetadataName("Ward.FunctionalCoreAttribute"));
+    }
+
+    private sealed class SiblingEmbeddedGenerator : IIncrementalGenerator {
+        public void Initialize(IncrementalGeneratorInitializationContext context) =>
+            context.RegisterPostInitializationOutput(static post => {
+                post.AddEmbeddedAttributeDefinition();
+                post.AddSource("Sibling.g.cs", """
+                    namespace Sibling {
+                        [global::Microsoft.CodeAnalysis.Embedded]
+                        internal sealed class SiblingMarkerAttribute : global::System.Attribute { }
+                    }
+                    """);
+            });
     }
 
     private static string FindRepoRoot() {

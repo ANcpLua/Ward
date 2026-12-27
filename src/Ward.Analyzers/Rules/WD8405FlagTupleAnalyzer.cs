@@ -65,14 +65,14 @@ public sealed class WD8405FlagTupleAnalyzer : DiagnosticAnalyzer
             return;
 
         foreach (var parameter in parameters.Parameters)
-            if (parameter.Type is { } parameterType && DeclaresProperty(type, parameter))
+            if (parameter.Type is { } parameterType && DeclaresProperty(type, parameter, context.CancellationToken))
                 ReportFlagTuples(context, parameterType);
     }
 
-    private static bool DeclaresProperty(INamedTypeSymbol type, ParameterSyntax parameter)
+    private static bool DeclaresProperty(INamedTypeSymbol type, ParameterSyntax parameter, CancellationToken cancellationToken)
     {
         return type.GetMembers(parameter.Identifier.ValueText).OfType<IPropertySymbol>()
-            .Any(property => property.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax() == parameter));
+            .Any(property => property.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax(cancellationToken) == parameter));
     }
 
     private static void ReportFlagTuples(SyntaxNodeAnalysisContext context, TypeSyntax resultType)

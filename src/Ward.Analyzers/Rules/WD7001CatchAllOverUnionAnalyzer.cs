@@ -55,7 +55,7 @@ public sealed class WD7001CatchAllOverUnionAnalyzer : WardAnalyzer {
 
             // Also inspect nested subpatterns over union properties/elements (e.g. `Order { Pet: _ }`).
             foreach (var arm in arms) {
-                if (ReferenceEquals(PatternSyntax(arm.Pattern), reportedTop)) {
+                if (arm.Guard is not null || ReferenceEquals(PatternSyntax(arm.Pattern), reportedTop)) {
                     continue;
                 }
 
@@ -66,13 +66,14 @@ public sealed class WD7001CatchAllOverUnionAnalyzer : WardAnalyzer {
         }
 
         // Tuples with union elements, upcast unions (`(object)pet`), and constrained generic union type parameters.
-        var fallbackName = FallbackUnionName(expression.Value, unions, cancellationToken);
+        string? fallbackName = null;
         foreach (var arm in expression.Arms) {
             if (arm.Guard is not null) {
                 continue;
             }
 
             foreach (var catchAll in unions.GetCatchAlls(expression.Value, arm.Pattern, cancellationToken)) {
+                fallbackName ??= FallbackUnionName(expression.Value, unions, cancellationToken);
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7001, catchAll.GetLocation(),
                     fallbackName, NestedAdvice));
             }
@@ -143,18 +144,20 @@ public sealed class WD7001CatchAllOverUnionAnalyzer : WardAnalyzer {
         }
 
         // Tuples with union elements, upcast unions, and constrained generic type parameters in switch statements.
-        var fallbackName = FallbackUnionName(statement.Value, unions, cancellationToken);
+        string? fallbackName = null;
         foreach (var section in statement.Cases) {
             foreach (var clause in section.Clauses) {
                 switch (clause) {
                     case IDefaultCaseClauseOperation { Syntax: DefaultSwitchLabelSyntax label }
                         when unions.GetUnionOfExpression(statement.Value, cancellationToken) is not null
                              || unions.GetTupleWithUnionElement(statement.Value, cancellationToken) is not null:
+                        fallbackName ??= FallbackUnionName(statement.Value, unions, cancellationToken);
                         context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7001, label.Keyword.GetLocation(),
                             fallbackName, NestedAdvice));
                         break;
                     case IPatternCaseClauseOperation { Guard: null } pattern:
                         foreach (var catchAll in unions.GetCatchAlls(statement.Value, pattern.Pattern, cancellationToken)) {
+                            fallbackName ??= FallbackUnionName(statement.Value, unions, cancellationToken);
                             context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7001, catchAll.GetLocation(),
                                 fallbackName, NestedAdvice));
                         }

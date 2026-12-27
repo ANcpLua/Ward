@@ -181,7 +181,7 @@ public sealed class WD8701MutableCaptureAnalyzer : DiagnosticAnalyzer
                 AddWrittenTarget(conditional.WhenTrue, written);
                 AddWrittenTarget(conditional.WhenFalse, written);
                 break;
-            case IFieldReferenceOperation { Instance.Type.IsValueType: true } field:
+            case IFieldReferenceOperation { Field.RefKind: RefKind.None, Instance.Type.IsValueType: true } field:
                 AddWrittenTarget(field.Instance, written);
                 break;
             case IPropertyReferenceOperation { Instance.Type.IsValueType: true } property

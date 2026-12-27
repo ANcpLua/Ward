@@ -238,6 +238,7 @@ internal static class GeneratorCore {
             }
         }
 
+        // Explicit non-negative guard proves WD8302's `count >= 0` precondition for `new string(char, int)`.
         var fence = fenceLen >= 0 ? new string('`', fenceLen) : "```";
         return $"{fence}csharp\n{normalized}\n{fence}\n";
     }

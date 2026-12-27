@@ -13,11 +13,10 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- Dogfood Ward.Analyzers directly from source (including WardAttributes.cs and WardTypes.cs). -->
+    <!-- Dogfood Ward.Analyzers directly from source (WardAttributesGenerator emits [Ward.FunctionalCore]). -->
     <ProjectReference Include="../Ward.Analyzers/Ward.Analyzers.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false" />
-    <Compile Include="../Ward.Analyzers/buildTransitive/sources/WardAttributes.cs" Link="Ward/WardAttributes.cs" />
     <Compile Include="../Ward.Analyzers/buildTransitive/sources/WardTypes.cs" Link="Ward/WardTypes.cs" />
   </ItemGroup>
 

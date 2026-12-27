@@ -37,7 +37,6 @@
     <None Include="../../docs/brief.md" Pack="true" PackagePath="docs/brief.md" Visible="false" />
     <None Include="buildTransitive/ANcpLua.Ward.props" Pack="true" PackagePath="buildTransitive/ANcpLua.Ward.props" />
     <None Include="buildTransitive/ANcpLua.Ward.targets" Pack="true" PackagePath="buildTransitive/ANcpLua.Ward.targets" />
-    <None Include="buildTransitive/sources/WardAttributes.cs" Pack="true" PackagePath="buildTransitive/sources/WardAttributes.cs" />
     <None Include="buildTransitive/sources/WardTypes.cs" Pack="true" PackagePath="buildTransitive/sources/WardTypes.cs" />
   </ItemGroup>
 

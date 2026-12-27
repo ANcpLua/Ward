@@ -22,7 +22,7 @@ Both packages are on nuget.org. In a repository, the analyzers go in as a packag
 command as a local tool, so every agent there runs the same version as `dotnet ward`:
 
 ```xml
-<PackageReference Include="ANcpLua.Ward" Version="1.0.0" PrivateAssets="all" />
+<PackageReference Include="ANcpLua.Ward" Version="1.0.1" PrivateAssets="all" />
 ```
 
 ```sh
@@ -93,10 +93,12 @@ that says why); `WD8901` is tagged `NotConfigurable` and cannot be lowered or di
 
 ### Functional core (`[Ward.FunctionalCore]` and `<WardTypes>`)
 
-`ANcpLua.Ward` compiles `[Ward.FunctionalCore]` (`WardAttributes.cs`, marked
-`[Microsoft.CodeAnalysis.Embedded]` so projects with `InternalsVisibleTo` stay warning-free) into
-referencing C# projects through `buildTransitive/ANcpLua.Ward.targets`. Opt out of the embedded
-attribute with `<WardNoAttributes>true</WardNoAttributes>`.
+`ANcpLua.Ward` generates `[Ward.FunctionalCore]` (`WardAttributesGenerator`, marked with Roslyn's
+`[Microsoft.CodeAnalysis.Embedded]` via `AddEmbeddedAttributeDefinition()` so `EmbeddedAttribute`
+coexists cleanly with other generators using `AddEmbeddedAttributeDefinition()` and projects with
+`InternalsVisibleTo` stay warning-free). `<WardNoAttributes>true</WardNoAttributes>` (or defining
+`WARD_NO_ATTRIBUTES`) omits `[Ward.FunctionalCore]` from `WardAttributes.g.cs` while
+`AddEmbeddedAttributeDefinition()` still runs unless `<Ward>off</Ward>` removes the analyzer/generator.
 
 To also compile Ward's eight `public` functional-core types (`Ward.Option<T>`, `Ward.Some<T>`,
 `Ward.None`, `Ward.Result<T, TError>`, `Ward.Ok<T>`, `Ward.Error<TError>`,
@@ -109,7 +111,8 @@ To mark trusted third-party pure namespaces or types for `WD8801`, set `ward_pur
 [docs/BOUNDARIES.md](docs/BOUNDARIES.md) and [docs/model/purity.md](docs/model/purity.md) for the
 functional-core model.
 
-`<Ward>off</Ward>` in a project or `Directory.Build.props` turns all of Ward off while the package stays
-installed: the analyzer leaves the compilation and neither `WardAttributes.cs` nor `WardTypes.cs` is
-added (since 0.1.2; checked 2026-12-12 with WD1001 on SDK 11.0.101).
+`<Ward>off</Ward>` (since 0.1.2; checked 2026-12-12 with WD1001 on SDK 11.0.101) in a project or
+`Directory.Build.props` turns all of Ward off while the package stays installed: the analyzer leaves
+the compilation, `WardTypes.cs` is omitted (1.0.0+), and the attribute generator leaves the
+compilation (1.0.1+; 1.0.0 omitted `WardAttributes.cs`).
 ANcpLua.NET.Sdk installs Ward in every C# project, so this switch is how a repository says no.

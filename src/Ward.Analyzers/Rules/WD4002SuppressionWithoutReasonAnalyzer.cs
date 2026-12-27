@@ -9,16 +9,17 @@ public sealed class WD4002SuppressionWithoutReasonAnalyzer : WardAnalyzer {
 
     protected override void Register(AnalysisContext context) =>
         context.RegisterCompilationStartAction(static start => {
+            var hasCore = CoreScope.HasAnyCoreInCompilation(start.Compilation);
             var experimental = start.Compilation.GetTypeByMetadataName("System.Diagnostics.CodeAnalysis.ExperimentalAttribute");
             var suppress = start.Compilation.GetTypeByMetadataName("System.Diagnostics.CodeAnalysis.SuppressMessageAttribute");
             var unconditional = start.Compilation.GetTypeByMetadataName("System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute");
-            start.RegisterSemanticModelAction(ctx => AnalyzePragmas(ctx, experimental));
+            start.RegisterSemanticModelAction(ctx => AnalyzePragmas(ctx, experimental, hasCore));
             if (suppress is not null || unconditional is not null) {
-                start.RegisterSyntaxNodeAction(ctx => AnalyzeAttribute(ctx, suppress, unconditional), SyntaxKind.Attribute);
+                start.RegisterSyntaxNodeAction(ctx => AnalyzeAttribute(ctx, suppress, unconditional, hasCore), SyntaxKind.Attribute);
             }
         });
 
-    private static void AnalyzePragmas(SemanticModelAnalysisContext context, INamedTypeSymbol? experimentalAttribute) {
+    private static void AnalyzePragmas(SemanticModelAnalysisContext context, INamedTypeSymbol? experimentalAttribute, bool hasCore) {
         var root = context.SemanticModel.SyntaxTree.GetRoot(context.CancellationToken);
         if (!root.ContainsDirectives) {
             return;
@@ -35,29 +36,29 @@ public sealed class WD4002SuppressionWithoutReasonAnalyzer : WardAnalyzer {
             }
 
             if (pragma.ErrorCodes.Count == 0) {
-                if (CoreScope.HasAnyCoreInCompilation(context.SemanticModel.Compilation) &&
-                    IsInCoreScope(context.SemanticModel, pragma, context.CancellationToken)) {
+                if (hasCore && IsInCoreScope(context.SemanticModel, pragma, context.CancellationToken)) {
                     continue;
                 }
             } else {
-                var allHandledByCore = CoreScope.HasAnyCoreInCompilation(context.SemanticModel.Compilation) &&
-                                       IsInCoreScope(context.SemanticModel, pragma, context.CancellationToken);
+                var allHandledByCore = hasCore && IsInCoreScope(context.SemanticModel, pragma, context.CancellationToken);
                 var allExperimental = true;
                 foreach (var code in pragma.ErrorCodes) {
                     var id = code.ToString();
-                    if (!WD8901SourceSuppressionAnalyzer.IsRuleId(id)) {
+                    if (allHandledByCore && !WD8901SourceSuppressionAnalyzer.IsRuleId(id)) {
                         allHandledByCore = false;
                     }
 
-                    if (id.IndexOf("EXP", StringComparison.Ordinal) >= 0) {
-                        continue;
+                    if (allExperimental && id.IndexOf("EXP", StringComparison.Ordinal) < 0) {
+                        var used = experimental ??= experimentalAttribute is null
+                            ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                            : ExperimentalIdsUsed(root, context.SemanticModel, experimentalAttribute, context.CancellationToken);
+                        if (!used.Contains(id)) {
+                            allExperimental = false;
+                        }
                     }
 
-                    var used = experimental ??= experimentalAttribute is null
-                        ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-                        : ExperimentalIdsUsed(root, context.SemanticModel, experimentalAttribute, context.CancellationToken);
-                    if (!used.Contains(id)) {
-                        allExperimental = false;
+                    if (!allExperimental && !allHandledByCore) {
+                        break;
                     }
                 }
 
@@ -155,7 +156,8 @@ public sealed class WD4002SuppressionWithoutReasonAnalyzer : WardAnalyzer {
     private static void AnalyzeAttribute(
         SyntaxNodeAnalysisContext context,
         INamedTypeSymbol? suppress,
-        INamedTypeSymbol? unconditional) {
+        INamedTypeSymbol? unconditional,
+        bool hasCore) {
         var attribute = (AttributeSyntax)context.Node;
         if (context.SemanticModel.GetSymbolInfo(attribute, context.CancellationToken).Symbol is not IMethodSymbol ctor ||
             !((suppress is not null && SymbolEqualityComparer.Default.Equals(ctor.ContainingType, suppress)) ||
@@ -187,12 +189,17 @@ public sealed class WD4002SuppressionWithoutReasonAnalyzer : WardAnalyzer {
             }
         }
 
-        if (WD8901SourceSuppressionAnalyzer.IsRuleId(checkId) && CoreScope.IsInCore(context.ContainingSymbol)) {
+        if (hasCore && WD8901SourceSuppressionAnalyzer.IsRuleId(checkId) &&
+            (CoreScope.IsInCore(context.ContainingSymbol) || IsAssemblyOrModuleTarget(attribute))) {
             return;
         }
 
         context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD4002, attribute.GetLocation(), checkId));
     }
+
+    private static bool IsAssemblyOrModuleTarget(AttributeSyntax attribute) =>
+        attribute.Parent is AttributeListSyntax { Target.Identifier: var target } &&
+        (target.IsKind(SyntaxKind.AssemblyKeyword) || target.IsKind(SyntaxKind.ModuleKeyword));
 
     private static bool IsInCoreScope(SemanticModel model, PragmaWarningDirectiveTriviaSyntax pragma, CancellationToken cancellationToken) {
         if (CoreScope.IsInCore(model.GetEnclosingSymbol(pragma.SpanStart, cancellationToken))) {

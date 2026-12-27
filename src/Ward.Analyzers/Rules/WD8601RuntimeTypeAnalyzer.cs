@@ -78,7 +78,7 @@ public sealed class WD8601RuntimeTypeAnalyzer : DiagnosticAnalyzer
             IConversionOperation { Syntax: CastExpressionSyntax syntax } conversion
                 when IsRuntimeCast(conversion, context, unions)
                 => syntax.GetLocation(),
-            ITypeOfOperation typeOf when UnwrapNullable(typeOf.TypeOperand) is ITypeParameterSymbol
+            ITypeOfOperation typeOf when ImmutableCollections.UnwrapNullable(typeOf.TypeOperand) is ITypeParameterSymbol
                 => typeOf.Syntax.GetLocation(),
             IInvocationOperation invocation when IsObjectGetType(invocation) &&
                                               IsHiddenOperand(invocation.Instance, unions, cancellationToken)
@@ -201,7 +201,7 @@ public sealed class WD8601RuntimeTypeAnalyzer : DiagnosticAnalyzer
 
     private static bool IsHiddenType(ITypeSymbol? type, UnionModel unions, CancellationToken cancellationToken)
     {
-        return UnwrapNullable(type) is (ITypeParameterSymbol
+        return ImmutableCollections.UnwrapNullable(type) is (ITypeParameterSymbol
                    or { SpecialType: SpecialType.System_Object }
                    or { TypeKind: TypeKind.Dynamic }) and { } actual
                && unions.GetUnionType(actual, cancellationToken) is null;
@@ -209,15 +209,9 @@ public sealed class WD8601RuntimeTypeAnalyzer : DiagnosticAnalyzer
 
     private static bool IsNullCheck(ITypeSymbol? input, ITypeSymbol? tested, UnionModel unions)
     {
-        return UnwrapNullable(input) is { } value && UnwrapNullable(tested) is { } target &&
-               unions.AlwaysConvertsTo(value, target);
-    }
-
-    private static ITypeSymbol? UnwrapNullable(ITypeSymbol? type)
-    {
-        return type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
-            ? nullable.TypeArguments[0]
-            : type;
+        return ImmutableCollections.UnwrapNullable(input) is { } value
+               && ImmutableCollections.UnwrapNullable(tested) is { } target
+               && unions.AlwaysConvertsTo(value, target);
     }
 
     private static IOperation? WrittenOperand(IOperation? value)
