@@ -189,7 +189,7 @@ repositories in its variable `TRAIN_CONSUMERS` and writes a scorecard into the r
 a new finding or a build break in a consumer keeps its Renovate pull request red (push the fix to
 that branch; on 2026-12-27 Ward 1.0.2's WD7005 did so in nami and Paperless), and packages built with the new SDK
 (RefTrace, dotcov, ErrorOrX) publish by their own procedure, not by the pull request. A pushed package is not a listed
-one: nuget.org answered 404 for 1.0.3 for more than 13 minutes after the push, and the doorbell gave up at 10 (45 since).
+one: nuget.org answered 404 for 1.0.3 for 46 minutes after the push, and the doorbell gave up at 10 (90 since).
 If it fails, ring by hand once both packages are listed:
 `gh workflow run release-train.yml -R ANcpLua/ANcpLua.NET.Sdk -f mode=full -f packages=ANcpLua.Ward@X.Y.Z,ANcpLua.Ward.Cli@X.Y.Z`.
 
