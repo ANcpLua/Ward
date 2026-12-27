@@ -21,7 +21,7 @@ src/Ward.Analyzers/UnionCases.cs   what a pattern over a union takes, asked by W
 src/Ward.Analyzers/Functional/     functional-core engine (purity, reach, guards, union model, `MemberTable.tsv`)
 src/Ward.Analyzers/Descriptors.g.cs   generated: one DiagnosticDescriptor per rule, plus WD0000 (below)
 src/Ward.Analyzers/WardProbeAnalyzer.cs  WD0000, not a rule: "Ward ran on X (N files)" when WardCheck=true
-src/Ward.Analyzers/WardAttributesGenerator.cs   incremental generator emitting [Embedded] [Ward.FunctionalCore] via AddEmbeddedAttributeDefinition()
+src/Ward.Analyzers/WardAttributesGenerator.cs   incremental generator emitting [Embedded] [Ward.FunctionalCore], and EmbeddedAttribute where nothing else declares it
 src/Ward.Analyzers/buildTransitive/   `ANcpLua.Ward.props` (WardCheck + `<Ward>off</Ward>`), `ANcpLua.Ward.targets`,
                                    `sources/WardTypes.cs` (opt-in via `<WardTypes>true</WardTypes>`)
 scripts/member_table.py, member_candidates.py, member_hand_candidates.tsv   member-table verifier against the pinned SDK

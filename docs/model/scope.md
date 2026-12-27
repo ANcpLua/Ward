@@ -4,7 +4,7 @@
   assembly annotated `[assembly: Ward.FunctionalCore]`. The attribute is matched by metadata name
   (`Ward.FunctionalCoreAttribute`), in source and in referenced assemblies. It applies to assemblies, classes,
   structs, interfaces, enums and delegates. `WardAttributesGenerator` emits it into the consuming compilation
-  marked `[Microsoft.CodeAnalysis.Embedded]` via `AddEmbeddedAttributeDefinition()` (setting
+  marked `[Microsoft.CodeAnalysis.Embedded]`, and defines that attribute where nothing else does (setting
   `<WardNoAttributes>true</WardNoAttributes>` or defining `WARD_NO_ATTRIBUTES` omits `Ward.FunctionalCoreAttribute`
   from `WardAttributes.g.cs`).
 - A **union** is (a) a type whose `ITypeSymbol.IsUnion` is true, or (b) a class or record with the `closed`

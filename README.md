@@ -94,11 +94,12 @@ that says why); `WD8901` is tagged `NotConfigurable` and cannot be lowered or di
 ### Functional core (`[Ward.FunctionalCore]` and `<WardTypes>`)
 
 `ANcpLua.Ward` generates `[Ward.FunctionalCore]` (`WardAttributesGenerator`, marked with Roslyn's
-`[Microsoft.CodeAnalysis.Embedded]` via `AddEmbeddedAttributeDefinition()` so `EmbeddedAttribute`
-coexists cleanly with other generators using `AddEmbeddedAttributeDefinition()` and projects with
-`InternalsVisibleTo` stay warning-free). `<WardNoAttributes>true</WardNoAttributes>` (or defining
-`WARD_NO_ATTRIBUTES`) omits `[Ward.FunctionalCore]` from `WardAttributes.g.cs` while
-`AddEmbeddedAttributeDefinition()` still runs unless `<Ward>off</Ward>` removes the analyzer/generator.
+`[Microsoft.CodeAnalysis.Embedded]` so projects with `InternalsVisibleTo` stay warning-free). It defines
+`EmbeddedAttribute` only where the project's source and the other generators' post-initialization output
+declare none; 1.0.1 and 1.0.2 always did, which broke the build with CS0260 beside a generator that declares it
+without `partial` (seen with MapsterExtensions.Generator 3.1.0, 2026-12-27). `<WardNoAttributes>true</WardNoAttributes>` (or defining
+`WARD_NO_ATTRIBUTES`) omits `[Ward.FunctionalCore]` from `WardAttributes.g.cs`; the `EmbeddedAttribute`
+definition stays unless `<Ward>off</Ward>` removes the analyzer/generator.
 
 To also compile Ward's eight `public` functional-core types (`Ward.Option<T>`, `Ward.Some<T>`,
 `Ward.None`, `Ward.Result<T, TError>`, `Ward.Ok<T>`, `Ward.Error<TError>`,

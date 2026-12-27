@@ -148,6 +148,24 @@ public sealed class WardCoreIntegrationTests(TestContext testContext) {
     }
 
     [TestMethod]
+    [DataRow("internal sealed class EmbeddedAttribute", true, DisplayName = "post-initialization, not partial")]
+    [DataRow("internal sealed partial class EmbeddedAttribute", true, DisplayName = "post-initialization, partial")]
+    [DataRow("internal sealed partial class EmbeddedAttribute", false, DisplayName = "source output, partial")]
+    public void WardAttributesGenerator_CompilesBesideAGeneratorWithItsOwnEmbeddedAttribute(string declaration, bool postInitialization) {
+        var compilation = Compiler.Compile("[Ward.FunctionalCore] public sealed class PureModel { }");
+        var driver = CSharpGeneratorDriver.Create(
+            generators: [
+                new WardAttributesGenerator().AsSourceGenerator(),
+                new HandwrittenEmbeddedGenerator(declaration, postInitialization).AsSourceGenerator(),
+            ],
+            parseOptions: (CSharpParseOptions)compilation.SyntaxTrees[0].Options);
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _, testContext.CancellationToken);
+
+        var errors = output.GetDiagnostics(testContext.CancellationToken).Where(static d => d.Severity == DiagnosticSeverity.Error);
+        Assert.IsEmpty(errors, string.Join('\n', errors));
+    }
+
+    [TestMethod]
     public void WardAttributesGenerator_CoexistsWithSiblingEmbeddedAttributeGenerator_AndRespectsNoAttributesSymbol() {
         var compilation = Compiler.Compile("""
             [Ward.FunctionalCore]
@@ -193,6 +211,19 @@ public sealed class WardCoreIntegrationTests(TestContext testContext) {
                     }
                     """);
             });
+    }
+
+    /// <summary>Declares EmbeddedAttribute by hand, as generators older than AddEmbeddedAttributeDefinition do.</summary>
+    private sealed class HandwrittenEmbeddedGenerator(string declaration, bool postInitialization) : IIncrementalGenerator {
+        public void Initialize(IncrementalGeneratorInitializationContext context) {
+            var source = $$"""namespace Microsoft.CodeAnalysis { {{declaration}} : global::System.Attribute { } }""";
+            if (postInitialization) {
+                context.RegisterPostInitializationOutput(post => post.AddSource("Embedded.g.cs", source));
+            } else {
+                context.RegisterSourceOutput(context.CompilationProvider.Select(static (_, _) => 0),
+                    (output, _) => output.AddSource("Embedded.g.cs", source));
+            }
+        }
     }
 
     private static string FindRepoRoot() {

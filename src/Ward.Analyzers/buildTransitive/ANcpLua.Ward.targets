@@ -1,8 +1,7 @@
 <Project>
   <!-- Evaluated after the project body so <Ward>, <WardTypes>, <WardNoAttributes> and <DefineConstants>
        set in the .csproj are already known. [Ward.FunctionalCore] is emitted by WardAttributesGenerator
-       using Roslyn's AddEmbeddedAttributeDefinition() so EmbeddedAttribute coexists cleanly with other
-       generators. Enable <WardTypes>true</WardTypes> only in the single owning domain .csproj (not in
+       which defines EmbeddedAttribute only where the project and the other generators declare none. Enable <WardTypes>true</WardTypes> only in the single owning domain .csproj (not in
        Directory.Build.props across referencing projects, which triggers CS0436). Works with both
        PackageReference and GlobalPackageReference (with or without CPM); no contentFiles copy exists. -->
   <PropertyGroup Condition="'$(Ward)' != 'off' AND '$(MSBuildProjectExtension)' == '.csproj' AND '$(WardNoAttributes)' == 'true'">
