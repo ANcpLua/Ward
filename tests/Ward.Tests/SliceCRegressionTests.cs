@@ -268,9 +268,16 @@ public sealed class SliceCRegressionTests(TestContext testContext) {
     }
 
     private static string? FindRepoRoot([CallerFilePath] string callerPath = "") {
-        for (var dir = Directory.GetParent(callerPath); dir is not null; dir = dir.Parent) {
-            if (File.Exists(Path.Combine(dir.FullName, "Ward.slnx"))) {
-                return dir.FullName;
+        string?[] candidates = [AppContext.BaseDirectory, Environment.CurrentDirectory, Path.GetDirectoryName(callerPath)];
+        foreach (var start in candidates) {
+            if (string.IsNullOrEmpty(start) || !Directory.Exists(start)) {
+                continue;
+            }
+
+            for (var dir = new DirectoryInfo(start); dir is not null; dir = dir.Parent) {
+                if (File.Exists(Path.Combine(dir.FullName, "Ward.slnx"))) {
+                    return dir.FullName;
+                }
             }
         }
 
