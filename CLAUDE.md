@@ -179,9 +179,9 @@ exist only as GitHub prereleases.
 
 1. Gate on `main` and push; `ci.yml` runs the same full gate on every push to `main`.
 2. `git tag -a vX.Y.Z -m "..."` and `git push origin vX.Y.Z`.
-3. Watch the run (`gh run watch`), then the flat-container index
-   (`https://api.nuget.org/v3-flatcontainer/ancplua.ward/index.json`), which listed new versions some
-   minutes after the push for other ANcpLua packages.
+3. Watch the run (`gh run watch`), then the flat-container index of both packages
+   (`https://api.nuget.org/v3-flatcontainer/ancplua.ward/index.json` and `…/ancplua.ward.cli/index.json`). nuget.org
+   listed 1.0.3 46 minutes after the push (2026-12-27).
 
 What a release sets off: the job `doorbell` in `publish.yml` rings Renovate in ANcpLua.NET.Sdk, whose pull request
 raises Ward there and merges itself; that push publishes a new SDK, and the SDK's `release-train.yml` rings the
@@ -189,7 +189,7 @@ repositories in its variable `TRAIN_CONSUMERS` and writes a scorecard into the r
 a new finding or a build break in a consumer keeps its Renovate pull request red (push the fix to
 that branch; on 2026-12-27 Ward 1.0.2's WD7005 did so in nami and Paperless), and packages built with the new SDK
 (RefTrace, dotcov, ErrorOrX) publish by their own procedure, not by the pull request. A pushed package is not a listed
-one: nuget.org answered 404 for 1.0.3 for 46 minutes after the push, and the doorbell gave up at 10 (90 since).
+one: nuget.org answered 404 for 1.0.3 for 46 minutes after the push, and the doorbell gave up at 10 minutes (90 since that day).
 If it fails, ring by hand once both packages are listed:
 `gh workflow run release-train.yml -R ANcpLua/ANcpLua.NET.Sdk -f mode=full -f packages=ANcpLua.Ward@X.Y.Z,ANcpLua.Ward.Cli@X.Y.Z`.
 
