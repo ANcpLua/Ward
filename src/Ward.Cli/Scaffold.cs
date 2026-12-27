@@ -5,10 +5,16 @@ namespace Ward.Cli;
 
 internal static class Scaffold {
     public static int Run(string[] args) {
+        if (args.Any(static arg => arg is "--help" or "-h")) {
+            Console.Out.WriteLine("Usage: ward new <PascalName> [--band <1-9>]");
+            return 0;
+        }
+
         var plan = ScaffoldCore.ParseArgs([.. args])
             .Bind(request => FindRootResult()
-                .Bind(root => ScaffoldCore.Build(File.ReadAllText(Path.Combine(root, "src/Ward.Cli/Catalog.cs")), request)
-                    .Map(result => (Root: root, Request: request, Result: result))));
+                .Bind(root => ReadCatalogResult(root)
+                    .Bind(catalog => ScaffoldCore.Build(catalog, request)
+                        .Map(result => (Root: root, Request: request, Result: result)))));
 
         return plan switch {
             Error<string> error => Fail(error.Reason),
@@ -22,15 +28,24 @@ internal static class Scaffold {
     }
 
     private static int Write((string Root, ScaffoldRequest Request, ScaffoldResult Result) plan) {
-        var analyzerPath = Path.Combine(plan.Root, "src/Ward.Analyzers/Rules", $"{plan.Result.Id}{plan.Request.Name}Analyzer.cs");
+        var rulesDir = Path.Combine(plan.Root, "src/Ward.Analyzers/Rules");
+        var analyzerPath = Path.Combine(rulesDir, $"{plan.Result.Id}{plan.Request.Name}Analyzer.cs");
         if (File.Exists(analyzerPath)) {
             return Fail($"ward new: {analyzerPath} already exists.\n");
         }
 
+        Directory.CreateDirectory(rulesDir);
         File.WriteAllText(Path.Combine(plan.Root, "src/Ward.Cli/Catalog.cs"), plan.Result.UpdatedCatalog);
         File.WriteAllText(analyzerPath, plan.Result.AnalyzerSource);
         Console.Out.Write(plan.Result.Output);
         return 0;
+    }
+
+    private static Result<string, string> ReadCatalogResult(string root) {
+        var path = Path.Combine(root, "src/Ward.Cli/Catalog.cs");
+        return File.Exists(path)
+            ? new Ok<string>(File.ReadAllText(path))
+            : new Error<string>("ward new: src/Ward.Cli/Catalog.cs was not found.\n");
     }
 
     private static Result<string, string> FindRootResult() =>

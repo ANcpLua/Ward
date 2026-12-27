@@ -132,7 +132,7 @@ internal static class Catalog {
             Level: Level.Warning,
             Title: "Do not drop a result value",
             Message: "The {0} returned by '{1}' is dropped, and with it any failure it holds",
-            Catches: "A call used as a statement, awaited or not, whose return type is a result: `ErrorOr<T>`, `Result`, `Result<T>`, `Result<T, E>`, `Either<L, R>`, `Option<T>`, `Maybe<T>`, `OneOf<...>`, `Fin<T>`, `Validation<...>`, or a C# 15 `union`.",
+            Catches: "A call used as a statement, awaited or not, whose return type is a result: `ErrorOr<T>`, `Result`, `Result<T>`, `Result<T, E>`, `Either<L, R>`, `Option<T>`, `Maybe<T>`, `OneOf<...>`, `Fin<T>`, `Outcome<...>`, `Validation<...>`, or a C# 15 `union`.",
             Why: "A result type moves a failure into the return value. When the call stands alone the failure disappears with no exception and no log line, which is worse than a throw. Agents do this when they call a method for its effect and the signature looks like a status.",
             Bad: """
                  orders.Cancel(orderId);          // returns ErrorOr<Success>
@@ -189,7 +189,7 @@ internal static class Catalog {
                   """,
             Fix: [
                 "`task.Result`, `task.Wait()` and `task.GetAwaiter().GetResult()` become `await task`.",
-                "`task.Wait(time)` and `task.Wait(token)` become `await task.WaitAsync(time)` and `await task.WaitAsync(token)`; where `Wait` returned false, `WaitAsync` throws a `TimeoutException`.",
+                "`task.Wait(timeSpan)` becomes `await task.WaitAsync(timeSpan)`, `task.Wait(ms)` becomes `await task.WaitAsync(TimeSpan.FromMilliseconds(ms))`, and `task.Wait(token)` becomes `await task.WaitAsync(token)`; where `Wait` returned false, `WaitAsync` throws a `TimeoutException`.",
                 "`Task.WaitAll(tasks)` becomes `await Task.WhenAll(tasks)`, and `Task.WaitAny(tasks)` becomes `await Task.WhenAny(tasks)`, which gives the task and not its index.",
                 "`Thread.Sleep(ms)` becomes `await Task.Delay(ms, cancellationToken)`.",
                 "`Task.Run(() => LoadAsync().Result)` becomes `Task.Run(async () => await LoadAsync())`.",
@@ -214,7 +214,7 @@ internal static class Catalog {
                   await using var connection = new NpgsqlConnection(connectionString);
                   """,
             Fix: ["Write `await using` in place of `using`."],
-            Silent: "Synchronous methods; types that implement only `IDisposable`; types whose `DisposeAsync` is the one inherited from `Stream`, `MemoryStream`, `TextWriter`, `StringWriter` or the `System.Data.Common` base classes, which only calls `Dispose` (a `MemoryStream`, a variable typed `Stream`, a provider that does not override it); a variable opened with `OpenRead(...)`, which has nothing to flush; and a `using` in the body of a `lock` or in an unsafe context, where `await` does not compile."),
+            Silent: "Synchronous methods; types that implement only `IDisposable`; types whose `DisposeAsync` is the one inherited from `Stream`, `MemoryStream`, `TextWriter`, `StringWriter` or the `System.Data.Common` base classes, which only calls `Dispose` (a `MemoryStream`, a variable typed `Stream`, a provider that does not override it); a variable opened with `OpenRead(...)`, which has nothing to flush; and a `using` in the body of a `lock`, or in an unsafe context unless `LangVersion` is `preview`, where `await` does not compile."),
         new(
             Id: "WD2004",
             OldId: "AL1109",
@@ -314,7 +314,7 @@ internal static class Catalog {
             Level: Level.Warning,
             Title: "Justify an [ExcludeFromCodeCoverage] that hides branches",
             Message: "[ExcludeFromCodeCoverage] on '{0}' hides branches from coverage without a Justification",
-            Catches: "`[ExcludeFromCodeCoverage]` without `Justification` on a type, method or property that contains `if`, `switch`, a loop or a `catch`.",
+            Catches: "`[ExcludeFromCodeCoverage]` without a non-blank `Justification` (or with the placeholder `\"<Pending>\"`) on a type, method or property that contains `if`, `switch`, `?:`, `??`, `??=`, a loop or a `catch`.",
             Why: "Asked to raise coverage, an agent can exclude the code instead of testing it, and the number goes up. A Justification puts the reason in the source, where a reviewer reads it.",
             Bad: """
                  [ExcludeFromCodeCoverage]
@@ -337,7 +337,7 @@ internal static class Catalog {
             Level: Level.Warning,
             Title: "Give a suppression its reason",
             Message: "{0} is suppressed without a reason; fix the code, or say on the line why the rule is wrong here",
-            Catches: "`#pragma warning disable` without a comment on the same line, and `[SuppressMessage]` or `[UnconditionalSuppressMessage]` without `Justification`.",
+            Catches: "`#pragma warning disable` without a non-blank comment on the same line, and `[SuppressMessage]` or `[UnconditionalSuppressMessage]` without a non-blank `Justification` (or with the placeholder `\"<Pending>\"`).",
             Why: "Suppressing is the cheapest way for an agent to get a clean build, and it hides the defect from every later run. A reason on the line makes the choice reviewable, and writing it often shows that fixing the code is cheaper.",
             Bad: """
                  #pragma warning disable CA2000
@@ -350,7 +350,7 @@ internal static class Catalog {
                 "If the rule is wrong for this line, add the reason: `#pragma warning disable ID // reason`, or `Justification = \"reason\"`.",
                 "If the rule is wrong for the whole project, set its severity in `.editorconfig` with a comment above the key.",
             ],
-            Silent: "`#pragma warning restore`, a disable with a comment, a disable whose IDs all opt in to experimental APIs (the opt-in is the reason): an ID that an API the file uses carries in `[Experimental(\"ID\")]`, such as `SYSLIB5001` or `OPENAI001`, or an ID with `EXP` in it (`MSTESTEXP`, `SKEXP0001`); and generated code."),
+            Silent: "`#pragma warning restore`, a disable with a comment, a non-blank `Justification` other than `\"<Pending>\"`, a disable whose IDs all opt in to experimental APIs (the opt-in is the reason): an ID that an API the file uses carries in `[Experimental(\"ID\")]`, such as `SYSLIB5001` or `OPENAI001`, or an ID with `EXP` in it (`MSTESTEXP`, `SKEXP0001`); and generated code."),
         new(
             Id: "WD5001",
             OldId: "AL1306",
@@ -359,7 +359,7 @@ internal static class Catalog {
             Level: Level.Warning,
             Title: "Pass SQL values as parameters",
             Message: "'{0}' is written into CommandText as a value; pass it as a parameter",
-            Catches: "SQL assigned to `CommandText` of a `DbCommand` or `IDbCommand`, as an interpolated string, with `+` or as a result of `?:` or `switch`, with a string hole in value position: anywhere inside a single-quoted literal (`'{name}'`, `LIKE '%{term}%'`, `'{file}.json'`, `SET search_path = '{schema}'`), right after `=`, `<`, `>`, `LIKE`, `BETWEEN` or `BETWEEN … AND`, or in an `IN (…)` or `VALUES (…)` list.",
+            Catches: "SQL assigned or appended to `CommandText` of a `DbCommand` or `IDbCommand` (interpolated, joined with `+`, or via `?:`, `switch`, `??`, `+=`, `??=`) with a text hole in value position: anywhere inside a single-quoted literal (`'{name}'`, `LIKE '%{term}%'`, `'{file}.json'`, `SET search_path = '{schema}'`), right after `=`, `<`, `>`, `LIKE`, `BETWEEN` or `BETWEEN … AND`, or in an `IN (…)` or `VALUES (…)` list.",
             Why: "Agents build SQL with `$\"...{value}...\"` because it reads well. Each hole is an injection point, and a value with a quote breaks the statement.",
             Bad: """
                  command.CommandText = $"SELECT id FROM users WHERE name = '{name}'";
@@ -374,7 +374,7 @@ internal static class Catalog {
                 "A PostgreSQL `SET` takes no parameter: set it through `SELECT set_config('statement_timeout', @ms, true)` instead (`true` for `SET LOCAL`, `false` for the session).",
                 "A table or column name cannot be a parameter: choose it from a fixed list in code, not from input.",
             ],
-            Silent: "Holes outside value position and outside quotes, where a parameter cannot stand (`FROM {table}`, `\"{column}\"`, `{alias}.id`, `SET search_path = {schema}`), which are WD5002's; holes that are not strings (`LIMIT {limit}`), constants, static members (SQL shape decided in code, such as a generated column list), a `switch` or `?:` whose every result is a constant, `string.Join` over such text, an in-file helper called with constants and a local fixed in code (both as WD5002 says), a `Quote…` or `Escape…` call outside quotes, and SQL built elsewhere and assigned as a variable or joined with `+` (`select + \" LIMIT 1\"`). Inside a single-quoted literal a `Quote…` or `Escape…` call is reported: identifier quoting leaves a `'` in the input free to end the literal."),
+            Silent: "Holes outside value position and outside quotes, where a parameter cannot stand (`FROM {table}`, `\"{column}\"`, `{alias}.id`, `SET search_path = {schema}`), which are WD5002's; numeric or other non-text holes (`LIMIT {limit}`), constants, static members (SQL shape decided in code, such as a generated column list), a `switch` or `?:` whose every result is a constant, `string.Join` or `string.Concat` over such text, an in-file helper called with constants and a local fixed in code (both as WD5002 says), a non-System `Quote…` or `Escape…` call (or `DbCommandBuilder.QuoteIdentifier`) outside quotes, and SQL built elsewhere and assigned as a variable or joined with `+` (`select + \" LIMIT 1\"`). Inside a single-quoted literal a `Quote…` or `Escape…` call is reported: identifier quoting leaves a `'` in the input free to end the literal."),
         new(
             Id: "WD5002",
             OldId: "",
@@ -383,7 +383,7 @@ internal static class Catalog {
             Level: Level.Warning,
             Title: "Quote an interpolated SQL name, or choose it in code",
             Message: "'{0}' is interpolated into CommandText where a parameter cannot stand; quote it as a name or choose it from SQL fixed in code",
-            Catches: "An interpolated string assigned to `CommandText` of a `DbCommand` or `IDbCommand` with a string hole outside value position and outside single quotes: a name (`FROM {table}`, `\"{column}\"`, `{alias}.id`), the unquoted value of a `SET name = …` or `SET name TO …` statement (`SET search_path = {schema}`), or any other SQL text, unless the hole is fixed in code.",
+            Catches: "SQL assigned or appended to `CommandText` of a `DbCommand` or `IDbCommand` (interpolated, joined with `+`, or via `?:`, `switch`, `??`, `+=`, `??=`) with a text hole outside value position and outside single quotes: a name (`FROM {table}`, `\"{column}\"`, `{alias}.id`), the unquoted value of a `SET name = …` or `SET name TO …` statement (`SET search_path = {schema}`), or any other SQL text, unless the hole is fixed in code.",
             Why: "A name or a setting cannot be a parameter, so WD5001's fix does not apply, yet a value from input there is an injection point all the same (`SET search_path = {tenant}` with `public; DROP TABLE users`).",
             Bad: """
                  command.CommandText = $"SET search_path = {tenant}";
@@ -398,7 +398,7 @@ internal static class Catalog {
                 "Or choose it from names fixed in code, in the hole itself: `{sort switch { \"date\" => \"created_at\", _ => \"name\" }}`, or a `const` or `static readonly` name.",
                 "For a PostgreSQL setting, pass the value as a parameter through `SELECT set_config('search_path', @tenant, false)` instead of `SET`.",
             ],
-            Silent: "Holes in value position, which are WD5001's, and so is every hole inside a single-quoted literal (`SET search_path = '{schema}'`, `'{file}.json'`); holes that are not strings (`LIMIT {limit}`); constants; static members (SQL shape decided in code, such as a generated column list); calls to a method named `Quote…` or `Escape…`, though not one from the System namespaces other than `DbCommandBuilder.QuoteIdentifier` (`Regex.Escape` quotes nothing for SQL); a `switch` or `?:` whose every result is a constant; `string.Join` or `string.Concat` over such text (`{string.Join(\", \", Columns)}`); a call with constant arguments to a local function, or a private or static method of the same type in the same file, whose returned text interpolates only its parameters, constants and static readonly fields (`{At(\"metric_points\")}`); a local that nothing in its member writes after an initializer of these kinds (`var source = Quote(schema) + \".\" + Quote(table);`), where a write is `=`, `+=`, a deconstruction, `out`, `ref` or `++`; and SQL built elsewhere and assigned as a variable."),
+            Silent: "Holes in value position, which are WD5001's, and so is every hole inside a single-quoted literal (`SET search_path = '{schema}'`, `'{file}.json'`); numeric or other non-text holes (`LIMIT {limit}`); constants; static members (SQL shape decided in code, such as a generated column list); calls to a method named `Quote…` or `Escape…`, though not one from the System namespaces other than `DbCommandBuilder.QuoteIdentifier` (`Regex.Escape` quotes nothing for SQL); a `switch` or `?:` whose every result is a constant; `string.Join` or `string.Concat` over such text (`{string.Join(\", \", Columns)}`); a call with constant arguments to a local function, or a private or static method of the same type in the same file, whose returned text interpolates only its parameters, constants and static readonly fields (`{At(\"metric_points\")}`); a local that nothing in its member writes after an initializer of these kinds (`var source = Quote(schema) + \".\" + Quote(table);`), where a write is `=`, `+=`, a deconstruction, `out`, `ref` or `++`; and SQL built elsewhere and assigned as a variable."),
         new(
             Id: "WD6001",
             OldId: "",

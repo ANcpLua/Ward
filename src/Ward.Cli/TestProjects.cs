@@ -23,7 +23,7 @@ internal static class TestProjects {
         }
 
         var sdks = ImmutableArray.CreateBuilder<string>();
-        if (project.Attribute("Sdk")?.Value is { Length: > 0 } rootSdk) {
+        if (AttributeValue(project, "Sdk") is { Length: > 0 } rootSdk) {
             sdks.Add(rootSdk);
         }
 
@@ -31,18 +31,44 @@ internal static class TestProjects {
         var packages = ImmutableArray.CreateBuilder<string>();
         foreach (var element in project.Descendants()) {
             var localName = element.Name.LocalName;
-            if (localName == "Sdk" && element.Attribute("Name")?.Value is { Length: > 0 } sdkName) {
+            if (string.Equals(localName, "Sdk", StringComparison.OrdinalIgnoreCase) &&
+                AttributeValue(element, "Name") is { Length: > 0 } sdkName) {
                 sdks.Add(sdkName);
-            } else if (localName == "Import" && element.Attribute("Sdk")?.Value is { Length: > 0 } importSdk) {
+            } else if (string.Equals(localName, "Import", StringComparison.OrdinalIgnoreCase) &&
+                       AttributeValue(element, "Sdk") is { Length: > 0 } importSdk) {
                 sdks.Add(importSdk);
-            } else if (localName == "PackageReference" && element.Attribute("Include")?.Value is { Length: > 0 } package) {
-                packages.Add(package);
-            } else {
-                properties.Add((localName, element.Value));
+            } else if (string.Equals(localName, "PackageReference", StringComparison.OrdinalIgnoreCase)) {
+                if (AttributeValue(element, "Include") is { Length: > 0 } include) {
+                    packages.Add(include);
+                }
+
+                if (AttributeValue(element, "Update") is { Length: > 0 } update) {
+                    packages.Add(update);
+                }
+            } else if (!element.HasElements &&
+                       element.Parent is { } parent &&
+                       string.Equals(parent.Name.LocalName, "PropertyGroup", StringComparison.OrdinalIgnoreCase) &&
+                       TestProjectRules.IsTestProperty(localName)) {
+                var unconditionalTopLevel = parent.Parent == project &&
+                    AttributeValue(element, "Condition") is null &&
+                    AttributeValue(parent, "Condition") is null;
+                if (unconditionalTopLevel || string.Equals(element.Value.Trim(), "true", StringComparison.OrdinalIgnoreCase)) {
+                    properties.Add((localName, element.Value));
+                }
             }
         }
 
         return TestProjectRules.IsTestProject(new ProjectFacts(sdks.ToImmutable(), properties.ToImmutable(), packages.ToImmutable()));
+    }
+
+    private static string? AttributeValue(XElement element, string name) {
+        foreach (var attribute in element.Attributes()) {
+            if (string.Equals(attribute.Name.LocalName, name, StringComparison.OrdinalIgnoreCase)) {
+                return attribute.Value;
+            }
+        }
+
+        return null;
     }
 
     public static ImmutableDictionary<string, bool> ProbeAll(ImmutableArray<string> projectPaths) {

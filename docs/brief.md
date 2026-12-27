@@ -12,7 +12,7 @@ Ward rules for C# you write. A build reports each as a warning; `ward explain <I
   reports: `ex.Message`, `ex.StackTrace` or `ex.ToString()` of a catch variable passed to `Results` or `TypedResults` `.BadRequest`, `.Problem`, `.StatusCode` or `.Json` (ASP.NET Core).
   instead: Log the exception: `logger.LogError(ex, "Saving order {OrderId} failed", id);`.
 - WD1101 Do not drop a result value
-  reports: A call used as a statement, awaited or not, whose return type is a result: `ErrorOr<T>`, `Result`, `Result<T>`, `Result<T, E>`, `Either<L, R>`, `Option<T>`, `Maybe<T>`, `OneOf<...>`, `Fin<T>`, `Validation<...>`, or a C# 15 `union`.
+  reports: A call used as a statement, awaited or not, whose return type is a result: `ErrorOr<T>`, `Result`, `Result<T>`, `Result<T, E>`, `Either<L, R>`, `Option<T>`, `Maybe<T>`, `OneOf<...>`, `Fin<T>`, `Outcome<...>`, `Validation<...>`, or a C# 15 `union`.
   instead: Assign the result and handle the failure: return it, match it, or map it into the caller's result.
 - WD2001 Return Task from an async method
   reports: An `async void` method that is not an event handler `(object sender, EventArgs e)`, and (new in Ward) an async lambda that becomes a void-returning delegate, such as `items.ForEach(async item => await SaveAsync(item))` or an `Action` parameter.
@@ -36,16 +36,16 @@ Ward rules for C# you write. A build reports each as a warning; `ward explain <I
   reports: `=`, compound assignment, `??=`, `++`, `--`, deconstruction, and `ref`/`out` arguments that write a primary constructor parameter of a class, struct or record.
   instead: Return a new instance instead of changing state, as in the good example.
 - WD4001 Justify an [ExcludeFromCodeCoverage] that hides branches
-  reports: `[ExcludeFromCodeCoverage]` without `Justification` on a type, method or property that contains `if`, `switch`, a loop or a `catch`.
+  reports: `[ExcludeFromCodeCoverage]` without a non-blank `Justification` (or with the placeholder `"<Pending>"`) on a type, method or property that contains `if`, `switch`, `?:`, `??`, `??=`, a loop or a `catch`.
   instead: Write a test that runs the branches, then remove the attribute.
 - WD4002 Give a suppression its reason
-  reports: `#pragma warning disable` without a comment on the same line, and `[SuppressMessage]` or `[UnconditionalSuppressMessage]` without `Justification`.
+  reports: `#pragma warning disable` without a non-blank comment on the same line, and `[SuppressMessage]` or `[UnconditionalSuppressMessage]` without a non-blank `Justification` (or with the placeholder `"<Pending>"`).
   instead: Fix the code the warning is about; `ward explain <ID>` has the fix for Ward's rules.
 - WD5001 Pass SQL values as parameters
-  reports: SQL assigned to `CommandText` of a `DbCommand` or `IDbCommand`, as an interpolated string, with `+` or as a result of `?:` or `switch`, with a string hole in value position: anywhere inside a single-quoted literal (`'{name}'`, `LIKE '%{term}%'`, `'{file}.json'`, `SET search_path = '{schema}'`), right after `=`, `<`, `>`, `LIKE`, `BETWEEN` or `BETWEEN … AND`, or in an `IN (…)` or `VALUES (…)` list.
+  reports: SQL assigned or appended to `CommandText` of a `DbCommand` or `IDbCommand` (interpolated, joined with `+`, or via `?:`, `switch`, `??`, `+=`, `??=`) with a text hole in value position: anywhere inside a single-quoted literal (`'{name}'`, `LIKE '%{term}%'`, `'{file}.json'`, `SET search_path = '{schema}'`), right after `=`, `<`, `>`, `LIKE`, `BETWEEN` or `BETWEEN … AND`, or in an `IN (…)` or `VALUES (…)` list.
   instead: Replace each hole with a placeholder (`@name`, `$1`).
 - WD5002 Quote an interpolated SQL name, or choose it in code
-  reports: An interpolated string assigned to `CommandText` of a `DbCommand` or `IDbCommand` with a string hole outside value position and outside single quotes: a name (`FROM {table}`, `"{column}"`, `{alias}.id`), the unquoted value of a `SET name = …` or `SET name TO …` statement (`SET search_path = {schema}`), or any other SQL text, unless the hole is fixed in code.
+  reports: SQL assigned or appended to `CommandText` of a `DbCommand` or `IDbCommand` (interpolated, joined with `+`, or via `?:`, `switch`, `??`, `+=`, `??=`) with a text hole outside value position and outside single quotes: a name (`FROM {table}`, `"{column}"`, `{alias}.id`), the unquoted value of a `SET name = …` or `SET name TO …` statement (`SET search_path = {schema}`), or any other SQL text, unless the hole is fixed in code.
   instead: Quote the name in the hole with an identifier-quoting method: `{QuoteIdentifier(tenant)}`, where `QuoteIdentifier` doubles each `"` and wraps the name in `"`, or the driver's own (`DbCommandBuilder.QuoteIdentifier`).
 - WD6001 Compare immutable collections by elements, not reference
   reports: `==`, `!=`, `.Equals(...)`, `object.Equals(...)` and `EqualityComparer<T>.Default.Equals(...)` comparing two `System.Collections.Immutable` collections (`ImmutableArray<T>`, `ImmutableList<T>`, `ImmutableHashSet<T>`, `ImmutableSortedSet<T>`, `ImmutableDictionary<TKey, TValue>`, `ImmutableSortedDictionary<TKey, TValue>`, `ImmutableQueue<T>`, `ImmutableStack<T>`, and their `IImmutable*` interfaces), or one against a compatible sequence or dictionary.

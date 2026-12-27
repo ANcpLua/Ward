@@ -12,11 +12,12 @@ src/Ward.Cli/Catalog.cs            every rule's text (Ward.Cli.Core): ID, old AL
 src/Ward.Cli/Core/                 pure core ([Fprog.FunctionalCore] per type): Text, TestProjectRules,
                                    BuildAnalysis, GeneratorCore, ScaffoldCore
 src/Ward.Cli/Program.cs, Generator.cs, Scaffold.cs, TestProjects.cs   imperative shell: args, console, fs, dotnet build, XML load
+src/Ward.Analyzers/WardAnalyzer.cs, Syntax.cs   base analyzer (skips generated code, concurrent) and pure syntax helpers (`Ward.SyntaxFacts`)
 src/Ward.Analyzers/Rules/          one analyzer per rule, `WD####NameAnalyzer.cs`; finds the code, nothing else
 src/Ward.Analyzers/AsyncVoid.cs, SqlHoles.cs, ImmutableCollections.cs   detection two rules share: WD2001/WD2005 split async void by
                                    whether something requires the `void`, WD5001/WD5002 split SQL holes by position,
                                    WD6001/WD6002 share System.Collections.Immutable type lookup
-src/Ward.Analyzers/UnionCases.cs   what a pattern over a union takes, asked by WD7001 and WD7002
+src/Ward.Analyzers/UnionCases.cs   what a pattern over a union takes, asked by WD7001 and WD7002, plus union helpers for WD7003
 src/Ward.Analyzers/Descriptors.g.cs   generated: one DiagnosticDescriptor per rule, plus WD0000 (below)
 src/Ward.Analyzers/WardProbeAnalyzer.cs  WD0000, not a rule: "Ward ran on X (N files)" when WardCheck=true
 src/Ward.Analyzers/buildTransitive/   makes the WardCheck property visible to the analyzers, and holds the
@@ -78,6 +79,9 @@ heavy dotnet build Ward.slnx -c Release          # warnings are errors in Releas
 dotnet artifacts/bin/Ward.Cli/release/ward.dll gen --check   # exit 1 on drift, or an analyzer file without a catalog entry
 dotnet tool restore
 dotnet tool run ref -- effects artifacts/bin/Ward.Cli/release/ward.dll --type 'Ward.Cli.Core.*' --pure
+dotnet tool run ref -- effects artifacts/bin/Ward.Analyzers/release/Ward.Analyzers.dll --pure \
+  --type 'Ward.SyntaxFacts' --type 'Ward.AsyncVoid' --type 'Ward.SqlHoles' \
+  --type 'Ward.ImmutableCollections' --type 'Ward.UnionCases' --type 'Ward.Descriptors'
 ! git grep -n '"FP0901' -- '*.cs'
 heavy dotnet test --solution Ward.slnx -c Release --no-build
 ```
@@ -85,9 +89,12 @@ heavy dotnet test --solution Ward.slnx -c Release --no-build
 The build takes ANcpLua.NET.Sdk, MSTest.Sdk and the .NET SDK at the versions in `global.json`;
 `Directory.Build.props` names ANcpLua.NET.Sdk once. `Ward.Cli.Core` types carry `[Fprog.FunctionalCore]`
 (`ANcpLua.Fprog.Analyzers`, `PrivateAssets="all"`) and are held pure by both the Fprog build rules and
-`ref effects --type 'Ward.Cli.Core.*' --pure`. `heavy` (~/.local/bin) makes heavy steps on this Mac
-take turns; exit 75 means retry. `ci.yml` runs the gate, and `publish.yml` runs the build, `gen --check`
-and tests before it packs.
+`ref effects --type 'Ward.Cli.Core.*' --pure`; the six shared `Ward.Analyzers` helper/descriptor types
+(`Ward.SyntaxFacts`, `Ward.AsyncVoid`, `Ward.SqlHoles`, `Ward.ImmutableCollections`, `Ward.UnionCases`,
+`Ward.Descriptors`) are held pure by `ref effects --pure` (without referencing `ANcpLua.Fprog.Analyzers`).
+`heavy` (~/.local/bin) makes heavy steps on this Mac take turns; exit 75 means retry. Both `ci.yml` and
+`publish.yml` run the full gate (Release build with warnings as errors, `gen --check`, `dotnet tool restore`,
+both `ref effects --pure` checks, the `FP0901` guard, and tests) before `publish.yml` packs.
 
 ## Tests
 
@@ -98,8 +105,9 @@ and an emptied or unregistered analyzer passed the gate. The suite:
 
 - Rules: `Compiler` compiles a case against the test host's .NET runtime, fails the test when the case
   itself does not compile, and runs every `[DiagnosticAnalyzer]` type in Ward.Analyzers.dll. For a rule
-  with a mechanical fix (WD2001, WD2003, WD2005) a test applies the fix to every finding and compiles the
-  result; for WD2005 it also checks that the fixed code has no async void finding left.
+  with a mechanical fix (WD2001 methods, WD2002 in-place cases, WD2003, WD2005) a test applies the fix
+  and compiles the result (WD2002's 5 non-in-place cases assert `Fixes.Apply` returns null); for WD2002
+  it checks no WD2002 finding remains, and for WD2005 it checks neither WD2001 nor WD2005 remains.
 - A rule's fix must compile where the rule reports. Where it does not, the code is still reported, under a
   rule whose fix does (WD2005 beside WD2001, WD5002 beside WD5001): a skipped finding hides the bug, which
   is why 0.1.1's first cut, which skipped them, was reverted the same day.
@@ -139,14 +147,15 @@ Before an agent run, measure: build scratch clones with the analyzer DLL attache
 
 ## Release
 
-A pushed tag publishes. `.github/workflows/publish.yml` runs on `v*`: Release build with warnings as
-errors, `gen --check`, the tests, pack of both packages with the tag's version, push to nuget.org through trusted
+A pushed tag publishes. `.github/workflows/publish.yml` runs on `v*`: the full gate (Release build with
+warnings as errors, `gen --check`, `dotnet tool restore`, `ref effects --pure` on `ward.dll` and
+`Ward.Analyzers.dll`, the `FP0901` guard, and the tests), pack of both packages with the tag's version, push to nuget.org through trusted
 publishing (`NuGet/login` as ANcpLua; nuget.org's policy names this repository and `publish.yml` with no
 environment, so the file keeps its name), and the GitHub release with both `.nupkg` files, a prerelease
 when the tag has a `-`. 0.1.0 was the first version on nuget.org (2026-12-11); 0.0.1-pre to 0.0.3-pre
 exist only as GitHub prereleases.
 
-1. Gate on `main` and push; `ci.yml` runs the same build, `gen --check` and tests on every push to `main`.
+1. Gate on `main` and push; `ci.yml` runs the same full gate on every push to `main`.
 2. `git tag -a vX.Y.Z -m "..."` and `git push origin vX.Y.Z`.
 3. Watch the run (`gh run watch`), then the flat-container index
    (`https://api.nuget.org/v3-flatcontainer/ancplua.ward/index.json`), which listed new versions some

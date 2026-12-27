@@ -132,6 +132,42 @@ public sealed class RuleRegistrationTests(TestContext testContext) {
     }
 
     [TestMethod]
+    public void CatalogEntriesAreCompleteUniqueAndFollowDiagnosticConventions() {
+        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenOldIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var rule in Catalog.Rules) {
+            Assert.IsTrue(seenIds.Add(rule.Id), $"Duplicate rule ID '{rule.Id}'.");
+            Assert.IsTrue(seenNames.Add(rule.Name), $"Duplicate rule Name '{rule.Name}'.");
+            if (rule.OldId.Length > 0) {
+                Assert.IsTrue(seenOldIds.Add(rule.OldId), $"Duplicate OldId '{rule.OldId}'.");
+            }
+
+            Assert.IsFalse(string.IsNullOrWhiteSpace(rule.Category), $"{rule.Id}: empty Category");
+            Assert.IsFalse(string.IsNullOrWhiteSpace(rule.Title), $"{rule.Id}: empty Title");
+            Assert.IsFalse(string.IsNullOrWhiteSpace(rule.Message), $"{rule.Id}: empty Message");
+            Assert.IsFalse(rule.Message.EndsWith('.'), $"{rule.Id}: Message ends with period (RS1032)");
+            Assert.IsFalse(string.IsNullOrWhiteSpace(rule.Catches), $"{rule.Id}: empty Catches");
+            Assert.IsFalse(string.IsNullOrWhiteSpace(rule.Why), $"{rule.Id}: empty Why");
+            Assert.IsFalse(string.IsNullOrWhiteSpace(rule.Bad), $"{rule.Id}: empty Bad");
+            Assert.IsFalse(string.IsNullOrWhiteSpace(rule.Good), $"{rule.Id}: empty Good");
+            var fixes = rule.Fix.AsImmutableArray();
+            Assert.IsFalse(fixes.IsEmpty, $"{rule.Id}: empty Fix");
+            Assert.IsFalse(string.IsNullOrWhiteSpace(rule.Silent), $"{rule.Id}: empty Silent");
+            string[] fields = [rule.Category, rule.Title, rule.Message, rule.Catches, rule.Why, rule.Bad, rule.Good, rule.Silent];
+            foreach (var field in fields) {
+                Assert.DoesNotContain("TODO", field, $"{rule.Id}: unfinished TODO in catalog");
+            }
+
+            foreach (var step in fixes) {
+                Assert.IsFalse(string.IsNullOrWhiteSpace(step), $"{rule.Id}: empty Fix step");
+                Assert.DoesNotContain("TODO", step, $"{rule.Id}: unfinished TODO in Fix step");
+            }
+        }
+    }
+
+    [TestMethod]
     [DynamicData(nameof(RuleIds))]
     public void EachRuleHasOneAnalyzerNamedAfterIt(string id) {
         if (Catalog.Find(id) is not Some<Rule> found) {

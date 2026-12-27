@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Text;
+using Fprog;
 using Ward.Cli.Core;
 
 namespace Ward.Cli;
@@ -32,6 +33,7 @@ internal static class Program {
         Exit codes: 0 done, 1 Ward findings (`why`, `check`) or drift (`gen --check`), 2 bad input;
         `check`: 0 only when Ward ran and found nothing, 3 build failed without Ward findings, 4 with
         them, 5 build succeeded but Ward ran on no project (no WD0000 line).
+
         """;
 
     public static async Task<int> Main(string[] args) {
@@ -44,9 +46,9 @@ internal static class Program {
         var rest = args[1..];
         return args[0] switch {
             "help" or "--help" or "-h" => Help(),
-            "version" or "--version" => Version(),
-            "rules" or "list" => Rules(),
-            "brief" => Brief(),
+            "version" or "--version" => RunNoArg(args[0], rest, Version),
+            "rules" or "list" => RunNoArg(args[0], rest, Rules),
+            "brief" => RunNoArg(args[0], rest, Brief),
             "explain" or "show" => Explain(rest),
             "why" => Why(rest),
             "check" => await CheckAsync(rest),
@@ -54,6 +56,19 @@ internal static class Program {
             "new" => Scaffold.Run(rest),
             _ => Unknown(args[0]),
         };
+    }
+
+    private static int RunNoArg(string command, string[] rest, Func<int> run) {
+        if (rest.Length == 0) {
+            return run();
+        }
+
+        if (rest.Any(static arg => arg is "--help" or "-h")) {
+            return Help();
+        }
+
+        Console.Error.WriteLine($"ward {command}: unexpected argument '{rest[0]}'. Run `ward help`.");
+        return 2;
     }
 
     private static int Help() {
@@ -86,26 +101,39 @@ internal static class Program {
     }
 
     private static int Explain(string[] ids) {
+        if (ids.Any(static id => id is "--help" or "-h")) {
+            return Help();
+        }
+
         var result = Text.ExplainAll([.. ids]);
         WriteOutput(result);
         return result.ExitCode;
     }
 
-    private static int Why(string[] args) {
-        if (args.Contains("--help") || args.Contains("-h")) {
+    private static int Why(string[] args) => BuildAnalysis.ParseWhyArgs([.. args]) switch {
+        Error<string> error => Fail(error.Reason),
+        Ok<WhyOptions> ok => RunWhy(ok.Value),
+    };
+
+    private static int Fail(string message) {
+        Console.Error.Write(message);
+        return 2;
+    }
+
+    private static int RunWhy(WhyOptions options) {
+        if (options.ShowHelp) {
             return Help();
         }
 
-        var skipTests = args.Contains("--skip-tests");
-        args = [.. args.Where(static arg => arg != "--skip-tests")];
-        if (args.Length == 0 && !Console.IsInputRedirected) {
+        var lineArgs = options.Lines.AsImmutableArray();
+        if (lineArgs.IsEmpty && !Console.IsInputRedirected) {
             Console.Error.WriteLine("ward why: pipe a build into it (`dotnet build 2>&1 | ward why`) or pass the lines as arguments. `ward check` builds and reads in one step.");
             return 2;
         }
 
         ImmutableArray<string> allLines;
-        if (args.Length > 0) {
-            allLines = BuildAnalysis.SplitArgumentLines([.. args]);
+        if (!lineArgs.IsEmpty) {
+            allLines = BuildAnalysis.SplitArgumentLines(lineArgs);
         } else {
             var lines = ImmutableArray.CreateBuilder<string>();
             while (Console.In.ReadLine() is { } line) {
@@ -115,22 +143,21 @@ internal static class Program {
             allLines = lines.ToImmutable();
         }
         var projectIsTest = TestProjects.ProbeAll(BuildAnalysis.ExtractProjectPaths(allLines));
-        var report = BuildAnalysis.RenderWhyReport(allLines, Environment.CurrentDirectory, skipTests, rebuilt: false, projectIsTest);
+        var report = BuildAnalysis.RenderWhyReport(allLines, Environment.CurrentDirectory, options.SkipTests, rebuilt: false, projectIsTest);
         Console.Out.Write(report.Output);
         return report.FindingCount > 0 ? 1 : 0;
     }
 
     private static async Task<int> CheckAsync(string[] args) {
-        if (args.Contains("--help") || args.Contains("-h")) {
+        var options = BuildAnalysis.ParseCheckArgs([.. args]);
+        if (options.ShowHelp) {
             return Help();
         }
 
-        var skipTests = args.Contains("--skip-tests");
-        args = [.. args.Where(static arg => arg != "--skip-tests")];
-
-        string[] build = ["build", .. args, "--no-incremental", "-c", "Debug", "-p:TreatWarningsAsErrors=false", "-p:WardCheck=true", "-clp:NoSummary", "-nologo"];
+        var host = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") is { Length: > 0 } path ? path : "dotnet";
+        var build = options.BuildArgs.AsImmutableArray();
         Console.Error.WriteLine($"ward check: dotnet {string.Join(' ', build)}");
-        var start = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true };
+        var start = new ProcessStartInfo(host) { RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var argument in build) {
             start.ArgumentList.Add(argument);
         }
@@ -144,16 +171,19 @@ internal static class Program {
         }
 
         await process.WaitForExitAsync();
-        lines.AddRange((await errorsTask).Split('\n'));
+        var stderr = await errorsTask;
+        if (stderr.Length > 0) {
+            lines.AddRange(stderr.Split('\n'));
+        }
 
         var allLines = lines.ToImmutable();
         var projectIsTest = TestProjects.ProbeAll(BuildAnalysis.ExtractProjectPaths(allLines));
-        var summary = BuildAnalysis.SummarizeCheck(allLines, process.ExitCode, Environment.CurrentDirectory, skipTests, projectIsTest);
+        var summary = BuildAnalysis.SummarizeCheck(allLines, process.ExitCode, Environment.CurrentDirectory, options.SkipTests, projectIsTest);
         WriteOutput(summary);
         return summary.ExitCode;
     }
 
-    private static void WriteOutput(CommandOutput result) {
+    internal static void WriteOutput(CommandOutput result) {
         if (result.Error.Length > 0) {
             Console.Error.Write(result.Error);
         }

@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using Fprog;
 
 namespace Ward.Cli.Core;
@@ -9,8 +10,11 @@ namespace Ward.Cli.Core;
 internal sealed record CommandOutput(string Output, string Error, int ExitCode);
 
 [Fprog.FunctionalCore]
-internal static class Text {
+internal static partial class Text {
     public const string HintPrefix = " (ward explain ";
+
+    [GeneratedRegex(@" \(ward explain WD\d+\)(?: \(https?://[^)\s]+\))?\s*$", RegexOptions.CultureInvariant)]
+    private static partial Regex TrailingHint();
 
     public static string Level(Level level) => level == Core.Level.Error ? "error" : "warning";
 
@@ -19,10 +23,19 @@ internal static class Text {
 
     public static string DescriptorMessage(Rule rule) => $"{rule.Message}{HintPrefix}{rule.Id})";
 
-    public static string StripHint(string message) {
-        var at = message.LastIndexOf(HintPrefix, StringComparison.Ordinal);
-        return at < 0 ? message : message[..at];
+    public static string FirstFix(Rule rule) => rule.Fix.AsSpan() is [var first, ..] ? first : "";
+
+    public static string FormatFixSteps(Rule rule, string indent) {
+        var text = new StringBuilder();
+        var fix = rule.Fix.AsSpan();
+        for (var i = 0; i < fix.Length; i++) {
+            text.Append(string.Create(CultureInfo.InvariantCulture, $"{indent}{i + 1}. {fix[i]}\n"));
+        }
+
+        return text.ToString();
     }
+
+    public static string StripHint(string message) => TrailingHint().Replace(message, "");
 
     public static string FirstSentence(string text) {
         var at = text.IndexOf(". ", StringComparison.Ordinal);
@@ -31,6 +44,10 @@ internal static class Text {
 
     public static string RelativePath(string path, string currentDirectory) {
         var trimmed = currentDirectory.TrimEnd('/', '\\');
+        if (trimmed.Length == 0) {
+            return path;
+        }
+
         var slashPrefix = trimmed + "/";
         if (path.StartsWith(slashPrefix, StringComparison.Ordinal) && slashPrefix.Length <= path.Length) {
             return path[slashPrefix.Length..];
@@ -57,10 +74,9 @@ internal static class Text {
         var text = new StringBuilder();
         text.Append("Ward rules for C# you write. A build reports each as a warning; `ward explain <ID>` or docs/rules/<ID>.md has bad and good code.\n");
         foreach (var rule in Catalog.Rules) {
-            var firstFix = rule.Fix.AsSpan() is [var first, ..] ? first : "";
             text.Append(string.Create(CultureInfo.InvariantCulture, $"- {rule.Id} {rule.Title}\n"));
             text.Append(string.Create(CultureInfo.InvariantCulture, $"  reports: {FirstSentence(rule.Catches)}\n"));
-            text.Append(string.Create(CultureInfo.InvariantCulture, $"  instead: {FirstSentence(firstFix)}\n"));
+            text.Append(string.Create(CultureInfo.InvariantCulture, $"  instead: {FirstSentence(FirstFix(rule))}\n"));
         }
 
         return text.ToString();
@@ -81,11 +97,7 @@ internal static class Text {
         text.Append("Good:\n");
         text.Append(FormatCode(rule.Good));
         text.Append("\nFix:\n");
-        var fix = rule.Fix.AsSpan();
-        for (var i = 0; i < fix.Length; i++) {
-            text.Append(string.Create(CultureInfo.InvariantCulture, $"  {i + 1}. {fix[i]}\n"));
-        }
-
+        text.Append(FormatFixSteps(rule, "  "));
         text.Append(string.Create(CultureInfo.InvariantCulture, $"Leave alone: {rule.Silent}\n"));
         text.Append(string.Create(CultureInfo.InvariantCulture, $"Off for a whole project (.editorconfig, with a comment why): dotnet_diagnostic.{rule.Id}.severity = none\n"));
         return text.ToString();
@@ -100,18 +112,22 @@ internal static class Text {
         var error = new StringBuilder();
         var status = 0;
         for (var i = 0; i < ids.Length; i++) {
-            if (i > 0) {
-                output.Append('\n');
-            }
-
             var id = ids[i].Trim().TrimEnd(':', ',');
             switch (Catalog.Find(id)) {
                 case Some<Rule> rule:
+                    if (output.Length > 0) {
+                        output.Append('\n');
+                    }
+
                     output.Append(Explain(rule.Value, id));
                     break;
                 case None:
                     switch (Catalog.FindDropped(id)) {
                         case Some<Dropped> dropped:
+                            if (output.Length > 0) {
+                                output.Append('\n');
+                            }
+
                             output.Append(string.Create(CultureInfo.InvariantCulture, $"{id.ToUpperInvariant()} is not in Ward: {dropped.Value.Reason}\n"));
                             output.Append(string.Create(CultureInfo.InvariantCulture, $"Its source is in {Catalog.SourceCommit}. Treat a finding of it as that package's, not Ward's.\n"));
                             break;

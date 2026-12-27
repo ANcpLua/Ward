@@ -58,7 +58,7 @@ internal static class Descriptors {
         category: "Results",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A call used as a statement, awaited or not, whose return type is a result: `ErrorOr<T>`, `Result`, `Result<T>`, `Result<T, E>`, `Either<L, R>`, `Option<T>`, `Maybe<T>`, `OneOf<...>`, `Fin<T>`, `Validation<...>`, or a C# 15 `union`. Fix: Assign the result and handle the failure: return it, match it, or map it into the caller's result.",
+        description: "A call used as a statement, awaited or not, whose return type is a result: `ErrorOr<T>`, `Result`, `Result<T>`, `Result<T, E>`, `Either<L, R>`, `Option<T>`, `Maybe<T>`, `OneOf<...>`, `Fin<T>`, `Outcome<...>`, `Validation<...>`, or a C# 15 `union`. Fix: Assign the result and handle the failure: return it, match it, or map it into the caller's result.",
         helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD1101.md");
 
     /// <summary>WD2001: Return Task from an async method.</summary>
@@ -146,7 +146,7 @@ internal static class Descriptors {
         category: "Honesty",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "`[ExcludeFromCodeCoverage]` without `Justification` on a type, method or property that contains `if`, `switch`, a loop or a `catch`. Fix: Write a test that runs the branches, then remove the attribute.",
+        description: "`[ExcludeFromCodeCoverage]` without a non-blank `Justification` (or with the placeholder `\"<Pending>\"`) on a type, method or property that contains `if`, `switch`, `?:`, `??`, `??=`, a loop or a `catch`. Fix: Write a test that runs the branches, then remove the attribute.",
         helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD4001.md");
 
     /// <summary>WD4002: Give a suppression its reason.</summary>
@@ -157,7 +157,7 @@ internal static class Descriptors {
         category: "Honesty",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "`#pragma warning disable` without a comment on the same line, and `[SuppressMessage]` or `[UnconditionalSuppressMessage]` without `Justification`. Fix: Fix the code the warning is about; `ward explain <ID>` has the fix for Ward's rules.",
+        description: "`#pragma warning disable` without a non-blank comment on the same line, and `[SuppressMessage]` or `[UnconditionalSuppressMessage]` without a non-blank `Justification` (or with the placeholder `\"<Pending>\"`). Fix: Fix the code the warning is about; `ward explain <ID>` has the fix for Ward's rules.",
         helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD4002.md");
 
     /// <summary>WD5001: Pass SQL values as parameters.</summary>
@@ -168,7 +168,7 @@ internal static class Descriptors {
         category: "Security",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "SQL assigned to `CommandText` of a `DbCommand` or `IDbCommand`, as an interpolated string, with `+` or as a result of `?:` or `switch`, with a string hole in value position: anywhere inside a single-quoted literal (`'{name}'`, `LIKE '%{term}%'`, `'{file}.json'`, `SET search_path = '{schema}'`), right after `=`, `<`, `>`, `LIKE`, `BETWEEN` or `BETWEEN … AND`, or in an `IN (…)` or `VALUES (…)` list. Fix: Replace each hole with a placeholder (`@name`, `$1`). In quotes the placeholder replaces the whole literal, quotes included, and the parameter's value carries the literal's other text: `LIKE '%{term}%'` becomes `LIKE @term` with the value `$\"%{term}%\"`.",
+        description: "SQL assigned or appended to `CommandText` of a `DbCommand` or `IDbCommand` (interpolated, joined with `+`, or via `?:`, `switch`, `??`, `+=`, `??=`) with a text hole in value position: anywhere inside a single-quoted literal (`'{name}'`, `LIKE '%{term}%'`, `'{file}.json'`, `SET search_path = '{schema}'`), right after `=`, `<`, `>`, `LIKE`, `BETWEEN` or `BETWEEN … AND`, or in an `IN (…)` or `VALUES (…)` list. Fix: Replace each hole with a placeholder (`@name`, `$1`). In quotes the placeholder replaces the whole literal, quotes included, and the parameter's value carries the literal's other text: `LIKE '%{term}%'` becomes `LIKE @term` with the value `$\"%{term}%\"`.",
         helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD5001.md");
 
     /// <summary>WD5002: Quote an interpolated SQL name, or choose it in code.</summary>
@@ -179,7 +179,7 @@ internal static class Descriptors {
         category: "Security",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "An interpolated string assigned to `CommandText` of a `DbCommand` or `IDbCommand` with a string hole outside value position and outside single quotes: a name (`FROM {table}`, `\"{column}\"`, `{alias}.id`), the unquoted value of a `SET name = …` or `SET name TO …` statement (`SET search_path = {schema}`), or any other SQL text, unless the hole is fixed in code. Fix: Quote the name in the hole with an identifier-quoting method: `{QuoteIdentifier(tenant)}`, where `QuoteIdentifier` doubles each `\"` and wraps the name in `\"`, or the driver's own (`DbCommandBuilder.QuoteIdentifier`).",
+        description: "SQL assigned or appended to `CommandText` of a `DbCommand` or `IDbCommand` (interpolated, joined with `+`, or via `?:`, `switch`, `??`, `+=`, `??=`) with a text hole outside value position and outside single quotes: a name (`FROM {table}`, `\"{column}\"`, `{alias}.id`), the unquoted value of a `SET name = …` or `SET name TO …` statement (`SET search_path = {schema}`), or any other SQL text, unless the hole is fixed in code. Fix: Quote the name in the hole with an identifier-quoting method: `{QuoteIdentifier(tenant)}`, where `QuoteIdentifier` doubles each `\"` and wraps the name in `\"`, or the driver's own (`DbCommandBuilder.QuoteIdentifier`).",
         helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD5002.md");
 
     /// <summary>WD6001: Compare immutable collections by elements, not reference.</summary>

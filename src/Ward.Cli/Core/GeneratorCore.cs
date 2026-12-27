@@ -32,8 +32,15 @@ internal static class GeneratorCore {
         ImmutableDictionary<string, string> existingFiles,
         ImmutableArray<string> existingAnalyzerFiles,
         ImmutableArray<string> existingRuleDocFiles,
+        bool check) =>
+        Plan(CatalogFiles(), existingFiles, existingAnalyzerFiles, existingRuleDocFiles, check);
+
+    public static GenerationPlan Plan(
+        ImmutableSortedDictionary<string, string> files,
+        ImmutableDictionary<string, string> existingFiles,
+        ImmutableArray<string> existingAnalyzerFiles,
+        ImmutableArray<string> existingRuleDocFiles,
         bool check) {
-        var files = CatalogFiles();
         var existingAnalyzers = existingAnalyzerFiles.ToImmutableHashSet(StringComparer.Ordinal);
         var problems = ImmutableArray.CreateBuilder<string>();
 
@@ -60,7 +67,8 @@ internal static class GeneratorCore {
         var toWrite = ImmutableSortedDictionary.CreateBuilder<string, string>(StringComparer.Ordinal);
         var changed = ImmutableArray.CreateBuilder<string>();
         foreach (var (relative, content) in files) {
-            if (existingFiles.TryGetValue(relative, out var current) && current == content) {
+            if (existingFiles.TryGetValue(relative, out var current) &&
+                current.Replace("\r\n", "\n", StringComparison.Ordinal) == content.Replace("\r\n", "\n", StringComparison.Ordinal)) {
                 continue;
             }
 
@@ -108,8 +116,7 @@ internal static class GeneratorCore {
         text.Append("namespace Ward;\n\n");
         text.Append("internal static class Descriptors {\n");
         foreach (var rule in Catalog.Rules) {
-            var firstFix = rule.Fix.AsSpan() is [var first, ..] ? first : "";
-            var description = Plain(rule.Catches) + " Fix: " + Plain(firstFix);
+            var description = Plain(rule.Catches) + " Fix: " + Plain(Text.FirstFix(rule));
             var levelName = rule.Level == Level.Error ? "Error" : "Warning";
             text.Append(string.Create(CultureInfo.InvariantCulture, $"    /// <summary>{Xml(rule.Id)}: {Xml(rule.Title)}.</summary>\n"));
             text.Append(string.Create(CultureInfo.InvariantCulture, $"    internal static readonly DiagnosticDescriptor {rule.Id} = new(\n"));
@@ -132,7 +139,7 @@ internal static class GeneratorCore {
         text.Append("        defaultSeverity: DiagnosticSeverity.Warning,\n");
         text.Append("        isEnabledByDefault: true,\n");
         text.Append("        description: \"Reported only when the build sets WardCheck=true, as `ward check` does.\",\n");
-        text.Append(string.Create(CultureInfo.InvariantCulture, $"        helpLinkUri: \"{Catalog.Repository}#use\",\n"));
+        text.Append(string.Create(CultureInfo.InvariantCulture, $"        helpLinkUri: {Literal($"{Catalog.Repository}#use")},\n"));
         text.Append("        customTags: WellKnownDiagnosticTags.CompilationEnd);\n");
         text.Append("}\n");
         return text.ToString();
@@ -145,16 +152,12 @@ internal static class GeneratorCore {
         text.Append(string.Create(CultureInfo.InvariantCulture, $"{Text.Level(rule.Level)}, {rule.Category}, {Text.Origin(rule)}. Same text as `ward explain {rule.Id}`.\n\n"));
         text.Append(string.Create(CultureInfo.InvariantCulture, $"**Catches.** {rule.Catches}\n\n"));
         text.Append(string.Create(CultureInfo.InvariantCulture, $"**Why it matters in agent-written code.** {rule.Why}\n\n"));
-        text.Append("Bad:\n\n```csharp\n");
-        text.Append(rule.Bad).Append("\n```\n\n");
-        text.Append("Good:\n\n```csharp\n");
-        text.Append(rule.Good).Append("\n```\n\n");
-        text.Append("**Fix.**\n\n");
-        var fix = rule.Fix.AsSpan();
-        for (var i = 0; i < fix.Length; i++) {
-            text.Append(string.Create(CultureInfo.InvariantCulture, $"{i + 1}. {fix[i]}\n"));
-        }
-
+        text.Append("Bad:\n\n");
+        text.Append(CodeFence(rule.Bad));
+        text.Append("\nGood:\n\n");
+        text.Append(CodeFence(rule.Good));
+        text.Append("\n**Fix.**\n\n");
+        text.Append(Text.FormatFixSteps(rule, ""));
         text.Append(string.Create(CultureInfo.InvariantCulture, $"\n**Leave alone.** {rule.Silent}\n\n"));
         text.Append(string.Create(CultureInfo.InvariantCulture, $"Off for a project: `dotnet_diagnostic.{rule.Id}.severity = none` in `.editorconfig`, with a comment that says why.\n"));
         return text.ToString();
@@ -168,7 +171,7 @@ internal static class GeneratorCore {
         text.Append("| --- | --- | --- | --- |\n");
         foreach (var rule in Catalog.Rules) {
             var old = rule.OldId.Length > 0 ? rule.OldId : "new";
-            text.Append(string.Create(CultureInfo.InvariantCulture, $"| [{rule.Id}](rules/{rule.Id}.md) | {Text.Level(rule.Level)} | {rule.Title} | {old} |\n"));
+            text.Append(string.Create(CultureInfo.InvariantCulture, $"| [{rule.Id}](rules/{rule.Id}.md) | {Text.Level(rule.Level)} | {TableCell(rule.Title)} | {TableCell(old)} |\n"));
         }
 
         text.Append("\n## ANcpLua.Analyzers rules that did not come along\n\n");
@@ -176,38 +179,63 @@ internal static class GeneratorCore {
         text.Append("| AL IDs | Reason |\n");
         text.Append("| --- | --- |\n");
         foreach (var dropped in Catalog.Dropped) {
-            text.Append(string.Create(CultureInfo.InvariantCulture, $"| {string.Join(", ", dropped.OldIds)} | {dropped.Reason} |\n"));
+            text.Append(string.Create(CultureInfo.InvariantCulture, $"| {TableCell(string.Join(", ", dropped.OldIds))} | {TableCell(dropped.Reason)} |\n"));
         }
 
         return text.ToString();
     }
 
     private static string EditorConfig() {
-        var sections = Catalog.Rules.Select(static rule => {
-            var firstFix = rule.Fix.AsSpan() is [var first, ..] ? first : "";
-            return $"# {rule.Id} {rule.Title}. Fix: {Plain(firstFix)}\ndotnet_diagnostic.{rule.Id}.severity = {Text.Level(rule.Level)}";
-        });
+        var sections = Catalog.Rules.Select(static rule =>
+            $"# {rule.Id} {rule.Title}. Fix: {Plain(Text.FirstFix(rule))}\ndotnet_diagnostic.{rule.Id}.severity = {Text.Level(rule.Level)}");
         return "# Ward rules at their default severity. Written by `ward gen` from src/Ward.Cli/Catalog.cs.\n"
             + "# Copy a key into a repository's .editorconfig to change it there, with a comment that says why.\n"
             + "is_global = true\n\n"
             + string.Join("\n\n", sections) + "\n";
     }
 
-    private static string Plain(string text) => text.Replace("\n", " ", StringComparison.Ordinal);
+    private static string TableCell(string text) => Plain(text).Replace("|", "\\|", StringComparison.Ordinal);
+
+    private static string CodeFence(string code) {
+        var normalized = code.Replace("\r\n", "\n", StringComparison.Ordinal);
+        var fenceLen = 3;
+        var run = 0;
+        foreach (var c in normalized) {
+            if (c == '`') {
+                run++;
+                if (run >= fenceLen) {
+                    fenceLen = run + 1;
+                }
+            } else {
+                run = 0;
+            }
+        }
+
+        var fence = fenceLen >= 0 ? new string('`', fenceLen) : "```";
+        return $"{fence}csharp\n{normalized}\n{fence}\n";
+    }
+
+    private static string Plain(string text) =>
+        text.Replace("\r\n", " ", StringComparison.Ordinal).Replace('\r', ' ').Replace('\n', ' ');
 
     private static string Xml(string text) =>
         text.Replace("&", "&amp;", StringComparison.Ordinal).Replace("<", "&lt;", StringComparison.Ordinal).Replace(">", "&gt;", StringComparison.Ordinal);
 
     private static string Literal(string text) {
-        var builder = new StringBuilder("\"");
+        var builder = new StringBuilder(text.Length + 2).Append('"');
         foreach (var c in text) {
-            builder.Append(c switch {
-                '"' => "\\\"",
-                '\\' => "\\\\",
-                '\n' => "\\n",
-                '\r' => "\\r",
-                _ => c.ToString(),
-            });
+            switch (c) {
+                case '"': builder.Append("\\\""); break;
+                case '\\': builder.Append("\\\\"); break;
+                case '\n': builder.Append("\\n"); break;
+                case '\r': builder.Append("\\r"); break;
+                case '\t': builder.Append("\\t"); break;
+                case '\0': builder.Append("\\0"); break;
+                case '\u0085': builder.Append("\\u0085"); break;
+                case '\u2028': builder.Append("\\u2028"); break;
+                case '\u2029': builder.Append("\\u2029"); break;
+                default: builder.Append(c); break;
+            }
         }
 
         return builder.Append('"').ToString();

@@ -42,7 +42,7 @@ internal static class Generator {
             ? Directory.GetFiles(ruleDocsDirectory, "*.md").Select(static path => Path.GetFileName(path)).ToImmutableArray()
             : [];
 
-        var plan = GeneratorCore.Plan(existingFiles.ToImmutable(), existingAnalyzers, existingRuleDocs, check);
+        var plan = GeneratorCore.Plan(expected, existingFiles.ToImmutable(), existingAnalyzers, existingRuleDocs, check);
         foreach (var (relative, content) in plan.FilesToWrite) {
             var path = Path.Combine(root, relative);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -53,14 +53,7 @@ internal static class Generator {
             File.Delete(Path.Combine(root, relative));
         }
 
-        if (plan.Error.Length > 0) {
-            Console.Error.Write(plan.Error);
-        }
-
-        if (plan.Output.Length > 0) {
-            Console.Out.Write(plan.Output);
-        }
-
+        Program.WriteOutput(new(plan.Output, plan.Error, plan.ExitCode));
         return plan.ExitCode;
     }
 
