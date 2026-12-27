@@ -25,6 +25,8 @@ env:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     permissions:
       contents: write
       id-token: write
@@ -84,3 +86,15 @@ jobs:
             gh release create "$GITHUB_REF_NAME" packages/*.nupkg --verify-tag --title "Ward $VERSION" --generate-notes $prerelease
           fi
           echo "::notice::Published ANcpLua.Ward and ANcpLua.Ward.Cli $VERSION."
+
+  doorbell:
+    needs: publish
+    uses: ANcpLua/ANcpLua.NET.Sdk/.github/workflows/doorbell.yml@main
+    with:
+      packages: ANcpLua.Ward@${{ needs.publish.outputs.version }},ANcpLua.Ward.Cli@${{ needs.publish.outputs.version }}
+      targets: ANcpLua/ANcpLua.NET.Sdk
+      include_sdk_consumers: false
+      respect_auto_cascade: true
+      observe: true
+    secrets:
+      RELEASE_TRAIN_TOKEN: ${{ secrets.RELEASE_TRAIN_TOKEN }}
