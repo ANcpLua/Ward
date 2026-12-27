@@ -23,6 +23,7 @@ public sealed class SliceCRegressionTests(TestContext testContext) {
         Assert.Contains("Release", releaseArgs);
         Assert.DoesNotContain("Debug", releaseArgs);
         Assert.Contains("-p:CodeAnalysisTreatWarningsAsErrors=false", releaseArgs);
+        Assert.Contains("-p:MSBuildTreatWarningsAsErrors=false", releaseArgs);
 
         var withPropertyConfig = BuildAnalysis.ParseCheckArgs(["-p:Configuration=Release"]);
         Assert.DoesNotContain("-c", withPropertyConfig.BuildArgs.AsImmutableArray());

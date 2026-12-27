@@ -281,6 +281,7 @@ internal static partial class BuildAnalysis {
 
         build.Add("-p:TreatWarningsAsErrors=false");
         build.Add("-p:CodeAnalysisTreatWarningsAsErrors=false");
+        build.Add("-p:MSBuildTreatWarningsAsErrors=false");
         build.Add("-p:WardCheck=true");
         build.Add("-clp:NoSummary");
         if (!hasNoLogo) {

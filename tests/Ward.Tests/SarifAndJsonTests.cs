@@ -293,6 +293,39 @@ public sealed class SarifAndJsonTests(TestContext testContext) {
             Assert.AreEqual(1, root.GetProperty("projectsAnalyzed").GetInt32());
             Assert.AreEqual(1, root.GetProperty("findingCount").GetInt32());
         }
+
+        // 3. Projects defaulting MSBuildTreatWarningsAsErrors=true in Release (like ANcpLua.NET.Sdk) must not fail on WD0000.
+        scratch.Write("src/Strict/Strict.csproj", $"""
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>{s_targetFramework}</TargetFramework>
+                <TreatWarningsAsErrors Condition="'$(TreatWarningsAsErrors)' == ''">true</TreatWarningsAsErrors>
+                <MSBuildTreatWarningsAsErrors Condition="'$(MSBuildTreatWarningsAsErrors)' == ''">true</MSBuildTreatWarningsAsErrors>
+              </PropertyGroup>
+              <ItemGroup>
+                <Analyzer Include="{analyzerDll}" />
+                <CompilerVisibleProperty Include="WardCheck" />
+              </ItemGroup>
+            </Project>
+            """);
+        scratch.Write("src/Strict/Clean.cs", "namespace Strict; public static class Clean { public static int Ok() => 1; }");
+
+        var strictRun = await WardCli.RunAsync(
+            scratch.Path,
+            ["check", "src/Strict/Strict.csproj", "-c", "Release", "--json", .. s_quietBuild],
+            input: "",
+            s_build,
+            testContext.CancellationToken);
+
+        Assert.AreEqual(0, strictRun.ExitCode, strictRun.ToString());
+        using (var doc = JsonDocument.Parse(strictRun.Output)) {
+            var root = doc.RootElement;
+            Assert.AreEqual(0, root.GetProperty("exitCode").GetInt32());
+            Assert.IsTrue(root.GetProperty("buildSucceeded").GetBoolean());
+            Assert.AreEqual("sarif", root.GetProperty("source").GetString());
+            Assert.AreEqual(1, root.GetProperty("projectsAnalyzed").GetInt32());
+            Assert.AreEqual(0, root.GetProperty("findingCount").GetInt32());
+        }
     }
 
     [TestMethod]
