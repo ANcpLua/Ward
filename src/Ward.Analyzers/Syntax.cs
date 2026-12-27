@@ -85,14 +85,6 @@ internal static class SyntaxFacts {
         return false;
     }
 
-    public static ExpressionSyntax WithoutParentheses(ExpressionSyntax expression) {
-        while (expression is ParenthesizedExpressionSyntax inner) {
-            expression = inner.Expression;
-        }
-
-        return expression;
-    }
-
     public static ExpressionSyntax UnwrapExpression(ExpressionSyntax expression) {
         while (true) {
             if (expression is ParenthesizedExpressionSyntax inner) {

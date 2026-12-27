@@ -168,7 +168,7 @@ internal static class Descriptors {
         category: "Security",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "SQL assigned or appended to `CommandText` of a `DbCommand` or `IDbCommand` (interpolated, joined with `+`, or via `?:`, `switch`, `??`, `+=`, `??=`) with a text hole in value position: anywhere inside a single-quoted literal (`'{name}'`, `LIKE '%{term}%'`, `'{file}.json'`, `SET search_path = '{schema}'`), right after `=`, `<`, `>`, `LIKE`, `BETWEEN` or `BETWEEN … AND`, or in an `IN (…)` or `VALUES (…)` list. Fix: Replace each hole with a placeholder (`@name`, `$1`). In quotes the placeholder replaces the whole literal, quotes included, and the parameter's value carries the literal's other text: `LIKE '%{term}%'` becomes `LIKE @term` with the value `$\"%{term}%\"`.",
+        description: "SQL assigned or appended (`=`, `+=`, `??=`) to `CommandText` of a `DbCommand` or `IDbCommand` (interpolated, joined with `+`, or via `?:`, `switch`, `??`) with a text hole in value position: anywhere inside a single-quoted literal (`'{name}'`, `LIKE '%{term}%'`, `'{file}.json'`, `SET search_path = '{schema}'`), right after `=`, `<`, `>`, `LIKE`, `ILIKE`, `SIMILAR TO`, `GLOB`, `REGEXP`, `DISTINCT FROM`, `BETWEEN` or `BETWEEN … AND`, or in an `IN (…)` or `VALUES (…)` list. Fix: Replace each hole with a placeholder (`@name`, `$1`). In quotes the placeholder replaces the whole literal, quotes included, and the parameter's value carries the literal's other text: `LIKE '%{term}%'` becomes `LIKE @term` with the value `$\"%{term}%\"`.",
         helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD5001.md");
 
     /// <summary>WD5002: Quote an interpolated SQL name, or choose it in code.</summary>
@@ -179,7 +179,7 @@ internal static class Descriptors {
         category: "Security",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "SQL assigned or appended to `CommandText` of a `DbCommand` or `IDbCommand` (interpolated, joined with `+`, or via `?:`, `switch`, `??`, `+=`, `??=`) with a text hole outside value position and outside single quotes: a name (`FROM {table}`, `\"{column}\"`, `{alias}.id`), the unquoted value of a `SET name = …` or `SET name TO …` statement (`SET search_path = {schema}`), or any other SQL text, unless the hole is fixed in code. Fix: Quote the name in the hole with an identifier-quoting method: `{QuoteIdentifier(tenant)}`, where `QuoteIdentifier` doubles each `\"` and wraps the name in `\"`, or the driver's own (`DbCommandBuilder.QuoteIdentifier`).",
+        description: "SQL assigned or appended (`=`, `+=`, `??=`) to `CommandText` of a `DbCommand` or `IDbCommand` (interpolated, joined with `+`, or via `?:`, `switch`, `??`) with a text hole outside value position and outside single quotes: a name (`FROM {table}`, `\"{column}\"`, `{alias}.id`), the unquoted value of a `SET name = …` or `SET name TO …` statement (`SET search_path = {schema}`), or any other SQL text, unless the hole is fixed in code. Fix: Quote the name in the hole with an identifier-quoting method: `{QuoteIdentifier(tenant)}`, where `QuoteIdentifier` doubles each `\"` and wraps the name in `\"`, or the driver's own (`DbCommandBuilder.QuoteIdentifier`).",
         helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD5002.md");
 
     /// <summary>WD6001: Compare immutable collections by elements, not reference.</summary>

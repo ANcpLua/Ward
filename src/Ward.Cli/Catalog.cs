@@ -214,7 +214,7 @@ internal static class Catalog {
                   await using var connection = new NpgsqlConnection(connectionString);
                   """,
             Fix: ["Write `await using` in place of `using`."],
-            Silent: "Synchronous methods; types that implement only `IDisposable`; types whose `DisposeAsync` is the one inherited from `Stream`, `MemoryStream`, `TextWriter`, `StringWriter` or the `System.Data.Common` base classes, which only calls `Dispose` (a `MemoryStream`, a variable typed `Stream`, a provider that does not override it); a variable opened with `OpenRead(...)`, which has nothing to flush; and a `using` in the body of a `lock`, or in an unsafe context unless `LangVersion` is `preview`, where `await` does not compile."),
+            Silent: "Synchronous methods; types that implement only `IDisposable`; types whose `DisposeAsync` is the one inherited from `Stream`, `MemoryStream`, `TextWriter`, `StringWriter` or the `System.Data.Common` base classes, which only calls `Dispose` (a `MemoryStream`, a variable typed `Stream`, a provider that does not override it); a variable opened with `OpenRead(...)`, which has nothing to flush; and a `using` where `await` does not compile (in the body of a `lock`, or in an unsafe context unless `LangVersion` is `preview`)."),
         new(
             Id: "WD2004",
             OldId: "AL1109",
@@ -350,7 +350,7 @@ internal static class Catalog {
                 "If the rule is wrong for this line, add the reason: `#pragma warning disable ID // reason`, or `Justification = \"reason\"`.",
                 "If the rule is wrong for the whole project, set its severity in `.editorconfig` with a comment above the key.",
             ],
-            Silent: "`#pragma warning restore`, a disable with a comment, a non-blank `Justification` other than `\"<Pending>\"`, a disable whose IDs all opt in to experimental APIs (the opt-in is the reason): an ID that an API the file uses carries in `[Experimental(\"ID\")]`, such as `SYSLIB5001` or `OPENAI001`, or an ID with `EXP` in it (`MSTESTEXP`, `SKEXP0001`); and generated code."),
+            Silent: "`#pragma warning restore`, a disable with a non-blank comment, a `[SuppressMessage]` or `[UnconditionalSuppressMessage]` with a non-blank `Justification` other than `\"<Pending>\"`, a disable whose IDs all opt in to experimental APIs (the opt-in is the reason): an ID that an API the file uses carries in `[Experimental(\"ID\")]`, such as `SYSLIB5001` or `OPENAI001`, or an ID with `EXP` in it (`MSTESTEXP`, `SKEXP0001`); and generated code."),
         new(
             Id: "WD5001",
             OldId: "AL1306",
@@ -359,7 +359,7 @@ internal static class Catalog {
             Level: Level.Warning,
             Title: "Pass SQL values as parameters",
             Message: "'{0}' is written into CommandText as a value; pass it as a parameter",
-            Catches: "SQL assigned or appended to `CommandText` of a `DbCommand` or `IDbCommand` (interpolated, joined with `+`, or via `?:`, `switch`, `??`, `+=`, `??=`) with a text hole in value position: anywhere inside a single-quoted literal (`'{name}'`, `LIKE '%{term}%'`, `'{file}.json'`, `SET search_path = '{schema}'`), right after `=`, `<`, `>`, `LIKE`, `BETWEEN` or `BETWEEN … AND`, or in an `IN (…)` or `VALUES (…)` list.",
+            Catches: "SQL assigned or appended (`=`, `+=`, `??=`) to `CommandText` of a `DbCommand` or `IDbCommand` (interpolated, joined with `+`, or via `?:`, `switch`, `??`) with a text hole in value position: anywhere inside a single-quoted literal (`'{name}'`, `LIKE '%{term}%'`, `'{file}.json'`, `SET search_path = '{schema}'`), right after `=`, `<`, `>`, `LIKE`, `ILIKE`, `SIMILAR TO`, `GLOB`, `REGEXP`, `DISTINCT FROM`, `BETWEEN` or `BETWEEN … AND`, or in an `IN (…)` or `VALUES (…)` list.",
             Why: "Agents build SQL with `$\"...{value}...\"` because it reads well. Each hole is an injection point, and a value with a quote breaks the statement.",
             Bad: """
                  command.CommandText = $"SELECT id FROM users WHERE name = '{name}'";
@@ -383,7 +383,7 @@ internal static class Catalog {
             Level: Level.Warning,
             Title: "Quote an interpolated SQL name, or choose it in code",
             Message: "'{0}' is interpolated into CommandText where a parameter cannot stand; quote it as a name or choose it from SQL fixed in code",
-            Catches: "SQL assigned or appended to `CommandText` of a `DbCommand` or `IDbCommand` (interpolated, joined with `+`, or via `?:`, `switch`, `??`, `+=`, `??=`) with a text hole outside value position and outside single quotes: a name (`FROM {table}`, `\"{column}\"`, `{alias}.id`), the unquoted value of a `SET name = …` or `SET name TO …` statement (`SET search_path = {schema}`), or any other SQL text, unless the hole is fixed in code.",
+            Catches: "SQL assigned or appended (`=`, `+=`, `??=`) to `CommandText` of a `DbCommand` or `IDbCommand` (interpolated, joined with `+`, or via `?:`, `switch`, `??`) with a text hole outside value position and outside single quotes: a name (`FROM {table}`, `\"{column}\"`, `{alias}.id`), the unquoted value of a `SET name = …` or `SET name TO …` statement (`SET search_path = {schema}`), or any other SQL text, unless the hole is fixed in code.",
             Why: "A name or a setting cannot be a parameter, so WD5001's fix does not apply, yet a value from input there is an injection point all the same (`SET search_path = {tenant}` with `public; DROP TABLE users`).",
             Bad: """
                  command.CommandText = $"SET search_path = {tenant}";

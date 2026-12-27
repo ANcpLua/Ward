@@ -29,13 +29,6 @@ internal static class GeneratorCore {
     }
 
     public static GenerationPlan Plan(
-        ImmutableDictionary<string, string> existingFiles,
-        ImmutableArray<string> existingAnalyzerFiles,
-        ImmutableArray<string> existingRuleDocFiles,
-        bool check) =>
-        Plan(CatalogFiles(), existingFiles, existingAnalyzerFiles, existingRuleDocFiles, check);
-
-    public static GenerationPlan Plan(
         ImmutableSortedDictionary<string, string> files,
         ImmutableDictionary<string, string> existingFiles,
         ImmutableArray<string> existingAnalyzerFiles,
