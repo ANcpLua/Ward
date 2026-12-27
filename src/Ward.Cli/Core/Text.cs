@@ -2,14 +2,14 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
-using Fprog;
+using Ward;
 
 namespace Ward.Cli.Core;
 
-[Fprog.FunctionalCore]
+[Ward.FunctionalCore]
 internal sealed record CommandOutput(string Output, string Error, int ExitCode);
 
-[Fprog.FunctionalCore]
+[Ward.FunctionalCore]
 internal static partial class Text {
     public const string HintPrefix = " (ward explain ";
 
@@ -72,7 +72,7 @@ internal static partial class Text {
 
     public static string Brief() {
         var text = new StringBuilder();
-        text.Append("Ward rules for C# you write. A build reports each as a warning; `ward explain <ID>` or docs/rules/<ID>.md has bad and good code.\n");
+        text.Append("Ward rules for C# you write. General and union rules report as warnings, and `[Ward.FunctionalCore]` rules report as errors; `ward explain <ID>` or docs/rules/<ID>.md has bad and good code.\n");
         foreach (var rule in Catalog.Rules) {
             text.Append(string.Create(CultureInfo.InvariantCulture, $"- {rule.Id} {rule.Title}\n"));
             text.Append(string.Create(CultureInfo.InvariantCulture, $"  reports: {FirstSentence(rule.Catches)}\n"));
@@ -99,7 +99,11 @@ internal static partial class Text {
         text.Append("\nFix:\n");
         text.Append(FormatFixSteps(rule, "  "));
         text.Append(string.Create(CultureInfo.InvariantCulture, $"Leave alone: {rule.Silent}\n"));
-        text.Append(string.Create(CultureInfo.InvariantCulture, $"Off for a whole project (.editorconfig, with a comment why): dotnet_diagnostic.{rule.Id}.severity = none\n"));
+        if (rule.NotConfigurable) {
+            text.Append("This rule is tagged NotConfigurable: .editorconfig, <NoWarn> and #pragma leave its findings in place.\n");
+        } else {
+            text.Append(string.Create(CultureInfo.InvariantCulture, $"Off for a whole project (.editorconfig, with a comment why): dotnet_diagnostic.{rule.Id}.severity = none\n"));
+        }
         return text.ToString();
     }
 

@@ -45,14 +45,14 @@ public sealed class UnionRuleTests(TestContext testContext) {
     [DataRow("static int M(Mark m) => m switch { Dot => 1, IDrawn => 2 };", "WD7001 IDrawn", DisplayName = "what every case is, is a catch-all")]
     [DataRow("static void M(Pet p, bool b) { switch (p) { case { } when b: break; case Cat: break; } }", "WD7002 switch", DisplayName = "a label for whatever comes names nothing")]
     [DataRow("static void M(Exit e) { switch (e) { case int: break; } }", "WD7002 switch", DisplayName = "an enum is no int")]
-    [DataRow("static void M(Exit e) { switch (e) { case 1: break; case Color.Red: break; } }", "", DisplayName = "a value names its case")]
+    [DataRow("static void M(Exit e) { switch (e) { case 1: break; case Color.Red: break; } }", "WD7002 switch", DisplayName = "a single value does not exhaust its case")]
     [DataRow("static int M(Pet p) => p switch { Cat => 1, _ => throw new InvalidOperationException() };", "WD7001 _", DisplayName = "a throw hides the new case until run time")]
     [DataRow("static int M(Pet p) => p switch { Cat => 1, Dog => 2, null => throw new InvalidOperationException() };", "", DisplayName = "a throw for the empty union hides nothing")]
-    [DataRow("static bool M(Pet p) => p is Cat;", "", DisplayName = "asking for one case is fine")]
-    [DataRow("static string? M(Pet p) => p is Cat { Name: var n } ? n : null;", "", DisplayName = "taking one case is fine")]
+    [DataRow("static bool M(Pet p) => p is Cat;", "WD7005 Cat", DisplayName = "testing one union case with is reports WD7005")]
+    [DataRow("static string? M(Pet p) => p is Cat { Name: var n } ? n : null;", "WD7005 Cat { Name: var n }", DisplayName = "taking one union case with is pattern reports WD7005")]
     [DataRow("static int M(Color c) => c switch { Color.Red => 1, _ => 2 };", "", DisplayName = "an enum is no union")]
     [DataRow("static int M(object o) => o switch { Cat => 1, _ => 2 };", "", DisplayName = "an object is no union")]
-    [DataRow("static int M(Pet a, Pet b) => (a, b) switch { (Cat, Cat) => 1, _ => 2 };", "", DisplayName = "a pair is no union")]
+    [DataRow("static int M(Pet a, Pet b) => (a, b) switch { (Cat, Cat) => 1, _ => 2 };", "WD7001 _", DisplayName = "catch-all over a tuple with union elements reports WD7001")]
     public async Task Switch(string member, string expected) => Assert.AreEqual(expected, await Report(member));
 
     [TestMethod]
@@ -171,7 +171,7 @@ public sealed class UnionRuleTests(TestContext testContext) {
                 // 4. User-written nullable constructor does not make `default` a null case.
                 public static PetWithCtor DefaultWithExtraCtor() => default;
 
-                // 5. Cross-assembly custom [Union] with auto-property `public object Value { get; }` is NOT a `union` declaration.
+                // 5. Cross-assembly custom [Union] with auto-property `public object Value { get; }` holds no case on `default`.
                 public static ExtCustom DefaultExternalCustom() => default;
                 public static int SwitchExternalCustom(ExtCustom u) => u switch { ExtCat => 1, _ => 2 };
 
@@ -207,15 +207,17 @@ public sealed class UnionRuleTests(TestContext testContext) {
         Assert.EndsWith("write what it stands for: SecondItems", wd7001[5]);
         Assert.EndsWith("write what it stands for: Dog", wd7001[6]);
 
-        var wd7002 = findings.Only("WD7002");
-        var forgotten = Assert.ContainsSingle(wd7002, string.Join('\n', wd7002));
-        Assert.Contains("int", forgotten.GetMessage(CultureInfo.InvariantCulture));
-        Assert.DoesNotContain("Order", forgotten.GetMessage(CultureInfo.InvariantCulture));
+        var wd7002 = findings.Only("WD7002").Select(static f => f.GetMessage(CultureInfo.InvariantCulture)).ToArray();
+        Assert.HasCount(3, wd7002, string.Join('\n', wd7002));
+        Assert.Contains("Order", wd7002[0]);
+        Assert.Contains("string, int", wd7002[1]);
+        Assert.Contains("int", wd7002[2]);
 
         var wd7003 = findings.Only("WD7003");
-        Assert.HasCount(2, wd7003, string.Join('\n', wd7003));
+        Assert.HasCount(3, wd7003, string.Join('\n', wd7003));
         Assert.Contains("PetWithCtor", wd7003[0].GetMessage(CultureInfo.InvariantCulture));
-        Assert.Contains("Pet", wd7003[1].GetMessage(CultureInfo.InvariantCulture));
+        Assert.Contains("ExtCustom", wd7003[1].GetMessage(CultureInfo.InvariantCulture));
+        Assert.Contains("Pet", wd7003[2].GetMessage(CultureInfo.InvariantCulture));
     }
 
     private Task<string> Report(string member) => ReportAsync(Types + "static class C { " + member + " }");

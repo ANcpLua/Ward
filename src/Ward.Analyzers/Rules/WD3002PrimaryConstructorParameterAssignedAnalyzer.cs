@@ -1,3 +1,5 @@
+using Ward.Functional;
+
 namespace Ward.Rules;
 
 /// <summary>A write to a primary constructor parameter. Migrated from AL1000.</summary>
@@ -13,6 +15,10 @@ public sealed class WD3002PrimaryConstructorParameterAssignedAnalyzer : WardAnal
     }
 
     private static void AnalyzeAssignment(OperationAnalysisContext context) {
+        if (CoreScope.IsInCore(context.ContainingSymbol)) {
+            return;
+        }
+
         var assignment = (IAssignmentOperation)context.Operation;
         Check(assignment.Target, context.ReportDiagnostic, context.CancellationToken);
         if (assignment is ISimpleAssignmentOperation { IsRef: true }) {
@@ -20,10 +26,19 @@ public sealed class WD3002PrimaryConstructorParameterAssignedAnalyzer : WardAnal
         }
     }
 
-    private static void AnalyzeIncrement(OperationAnalysisContext context) =>
+    private static void AnalyzeIncrement(OperationAnalysisContext context) {
+        if (CoreScope.IsInCore(context.ContainingSymbol)) {
+            return;
+        }
+
         Check(((IIncrementOrDecrementOperation)context.Operation).Target, context.ReportDiagnostic, context.CancellationToken);
+    }
 
     private static void AnalyzeVariableInitializer(OperationAnalysisContext context) {
+        if (CoreScope.IsInCore(context.ContainingSymbol)) {
+            return;
+        }
+
         var initializer = (IVariableInitializerOperation)context.Operation;
         if (initializer.Parent is IVariableDeclaratorOperation { Symbol: { IsRef: true, RefKind: RefKind.Ref } }) {
             Check(initializer.Value, context.ReportDiagnostic, context.CancellationToken);
@@ -31,6 +46,10 @@ public sealed class WD3002PrimaryConstructorParameterAssignedAnalyzer : WardAnal
     }
 
     private static void AnalyzeRefOrOutArgument(SyntaxNodeAnalysisContext context) {
+        if (CoreScope.IsInCore(context.ContainingSymbol)) {
+            return;
+        }
+
         var argument = (ArgumentSyntax)context.Node;
         if (argument.RefKindKeyword.Kind() is not (SyntaxKind.RefKeyword or SyntaxKind.OutKeyword)) {
             return;

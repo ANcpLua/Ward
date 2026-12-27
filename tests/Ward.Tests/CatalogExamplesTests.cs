@@ -11,6 +11,25 @@ namespace Ward.Tests;
 public sealed class CatalogExamplesTests(TestContext testContext) {
     private sealed record Harness(Func<string, string> WrapBad, Func<string, string> WrapGood, LanguageVersion LanguageVersion = LanguageVersion.Default);
 
+    private const string WardCorePreamble = """
+        using System;
+        using System.Collections.Generic;
+        using System.Collections.Immutable;
+        using System.Globalization;
+        using System.Threading.Tasks;
+        using Ward;
+        namespace Ward {
+            [System.AttributeUsage(System.AttributeTargets.Assembly | System.AttributeTargets.Class | System.AttributeTargets.Struct | System.AttributeTargets.Interface | System.AttributeTargets.Enum | System.AttributeTargets.Delegate)]
+            public sealed class FunctionalCoreAttribute : System.Attribute { }
+            [FunctionalCore] public readonly record struct Some<T>(T Value) where T : notnull;
+            [FunctionalCore] public readonly record struct None;
+            [FunctionalCore] public union Option<T>(Some<T>, None) where T : notnull;
+            [FunctionalCore] public readonly record struct Ok<T>(T Value) where T : notnull;
+            [FunctionalCore] public readonly record struct Error<TError>(TError Reason) where TError : notnull;
+            [FunctionalCore] public union Result<T, TError>(Ok<T>, Error<TError>) where T : notnull where TError : notnull;
+        }
+        """;
+
     private static readonly IReadOnlyDictionary<string, Harness> s_harnesses = new Dictionary<string, Harness>(StringComparer.Ordinal) {
         ["WD1001"] = new(
             static bad => $$"""
@@ -270,6 +289,46 @@ public sealed class CatalogExamplesTests(TestContext testContext) {
                 }
                 """,
             LanguageVersion.Preview),
+        ["WD7004"] = Same(static snippet => snippet, LanguageVersion.Preview),
+        ["WD7005"] = new(
+            static bad => $$"""
+                public sealed record Cat;
+                public sealed record Dog;
+                public static class C {
+                    {{bad}}
+                }
+                """,
+            static good => $$"""
+                public sealed record Cat;
+                public sealed record Dog;
+                public union Pet(Cat, Dog);
+                public static class C {
+                    {{good}}
+                }
+                """,
+            LanguageVersion.Preview),
+        ["WD8101"] = Same(static snippet => WardCorePreamble + "\n" + snippet, LanguageVersion.Preview),
+        ["WD8102"] = Same(static snippet => WardCorePreamble + "\n" + snippet, LanguageVersion.Preview),
+        ["WD8103"] = Same(static snippet => WardCorePreamble + "\n" + snippet, LanguageVersion.Preview),
+        ["WD8104"] = Same(static snippet => WardCorePreamble + "\n" + snippet, LanguageVersion.Preview),
+        ["WD8105"] = Same(static snippet => WardCorePreamble + "\n" + snippet, LanguageVersion.Preview),
+        ["WD8106"] = Same(static snippet => WardCorePreamble + "\n" + snippet, LanguageVersion.Preview),
+        ["WD8107"] = Same(static snippet => WardCorePreamble + "\n" + snippet, LanguageVersion.Preview),
+        ["WD8201"] = Same(static snippet => WardCorePreamble + "\n" + snippet, LanguageVersion.Preview),
+        ["WD8202"] = Same(static snippet => WardCorePreamble + "\n" + snippet, LanguageVersion.Preview),
+        ["WD8203"] = Same(static snippet => WardCorePreamble + "\n" + snippet, LanguageVersion.Preview),
+        ["WD8301"] = Same(static snippet => WardCorePreamble + "\n" + snippet, LanguageVersion.Preview),
+        ["WD8302"] = Same(static snippet => WardCorePreamble + "\n" + snippet, LanguageVersion.Preview),
+        ["WD8303"] = Same(static snippet => WardCorePreamble + "\n" + snippet, LanguageVersion.Preview),
+        ["WD8304"] = Same(static snippet => WardCorePreamble + "\n" + snippet, LanguageVersion.Preview),
+        ["WD8401"] = Same(static snippet => WardCorePreamble + "\n" + snippet, LanguageVersion.Preview),
+        ["WD8405"] = Same(static snippet => WardCorePreamble + "\n" + snippet, LanguageVersion.Preview),
+        ["WD8601"] = Same(static snippet => WardCorePreamble + "\n" + snippet, LanguageVersion.Preview),
+        ["WD8701"] = Same(static snippet => WardCorePreamble + "\n" + snippet, LanguageVersion.Preview),
+        ["WD8801"] = Same(static snippet => WardCorePreamble + "\n" + snippet, LanguageVersion.Preview),
+        ["WD8802"] = Same(static snippet => WardCorePreamble + "\n" + snippet, LanguageVersion.Preview),
+        ["WD8803"] = Same(static snippet => WardCorePreamble + "\n" + snippet, LanguageVersion.Preview),
+        ["WD8901"] = Same(static snippet => WardCorePreamble + "\n" + snippet, LanguageVersion.Preview),
     };
 
     private static Harness Same(Func<string, string> wrap, LanguageVersion languageVersion = LanguageVersion.Default) =>

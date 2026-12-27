@@ -1,98 +1,233 @@
+using Ward.Functional;
+
 namespace Ward.Rules;
 
 /// <summary>An arm or label of a switch over a union or closed class that would also take a case added later.</summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class WD7001CatchAllOverUnionAnalyzer : WardAnalyzer {
+    private const string NestedAdvice =
+        "replace this catch-all with one arm or label per case of the union";
+
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Descriptors.WD7001];
 
     protected override void Register(AnalysisContext context) =>
         context.RegisterCompilationStartAction(static start => {
             // A test expects one case; a new one is nothing it has to deal with.
             if (!SyntaxFacts.IsTestAssembly(start.Compilation)) {
-                start.RegisterOperationAction(AnalyzeExpression, OperationKind.SwitchExpression);
-                start.RegisterOperationAction(AnalyzeStatement, OperationKind.Switch);
+                var unions = new UnionModel(start.Compilation);
+                start.RegisterOperationAction(ctx => AnalyzeExpression(ctx, unions), OperationKind.SwitchExpression);
+                start.RegisterOperationAction(ctx => AnalyzeStatement(ctx, unions), OperationKind.Switch);
             }
         });
 
-    private static void AnalyzeExpression(OperationAnalysisContext context) {
+    private static void AnalyzeExpression(OperationAnalysisContext context, UnionModel unions) {
         var expression = (ISwitchExpressionOperation)context.Operation;
-        if (UnionCases.Of(expression.Value, context.Compilation, context.CancellationToken) is not { } union) {
+        var cancellationToken = context.CancellationToken;
+        if (UnionCases.Of(expression.Value, context.Compilation, cancellationToken) is { } union) {
+            var arms = expression.Arms;
+            SyntaxNode? reportedTop = null;
+            // A guarded arm leaves the compiler asking for one that takes the rest.
+            for (var i = 0; i < arms.Length; i++) {
+                var arm = arms[i];
+                if (arm.Guard is null && union.TakesNewCase(arm.Pattern) is Takes.Always) {
+                    var before = new List<IPatternOperation>(i);
+                    for (var j = 0; j < i; j++) {
+                        if (arms[j].Guard is null) {
+                            before.Add(arms[j].Pattern);
+                        }
+                    }
+
+                    var laterTakesNull = false;
+                    for (var j = i + 1; j < arms.Length; j++) {
+                        if (arms[j].Guard is null && union.TakesNull(arms[j].Pattern) is Takes.Always) {
+                            laterTakesNull = true;
+                            break;
+                        }
+                    }
+
+                    var nullCounts = (union.CanBeEmpty || MayBeNull(expression.Value)) && !laterTakesNull;
+                    reportedTop = PatternSyntax(arm.Pattern);
+                    context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7001, reportedTop.GetLocation(),
+                        union.Name, Advice(union, expression.Value, arm.Pattern, before, nullCounts)));
+                    break; // A new case never gets past this arm.
+                }
+            }
+
+            // Also inspect nested subpatterns over union properties/elements (e.g. `Order { Pet: _ }`).
+            foreach (var arm in arms) {
+                if (ReferenceEquals(PatternSyntax(arm.Pattern), reportedTop)) {
+                    continue;
+                }
+
+                ReportNestedSubpatterns(context, unions, arm.Pattern, cancellationToken);
+            }
+
             return;
         }
 
-        var arms = expression.Arms;
-        // A guarded arm leaves the compiler asking for one that takes the rest.
-        for (var i = 0; i < arms.Length; i++) {
-            var arm = arms[i];
-            if (arm.Guard is not null || union.TakesNewCase(arm.Pattern) is not Takes.Always) {
+        // Tuples with union elements, upcast unions (`(object)pet`), and constrained generic union type parameters.
+        var fallbackName = FallbackUnionName(expression.Value, unions, cancellationToken);
+        foreach (var arm in expression.Arms) {
+            if (arm.Guard is not null) {
                 continue;
             }
 
-            var before = new List<IPatternOperation>(i);
-            for (var j = 0; j < i; j++) {
-                if (arms[j].Guard is null) {
-                    before.Add(arms[j].Pattern);
-                }
+            foreach (var catchAll in unions.GetCatchAlls(expression.Value, arm.Pattern, cancellationToken)) {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7001, catchAll.GetLocation(),
+                    fallbackName, NestedAdvice));
             }
-
-            var laterTakesNull = false;
-            for (var j = i + 1; j < arms.Length; j++) {
-                if (arms[j].Guard is null && union.TakesNull(arms[j].Pattern) is Takes.Always) {
-                    laterTakesNull = true;
-                    break;
-                }
-            }
-
-            var nullCounts = (union.CanBeEmpty || MayBeNull(expression.Value)) && !laterTakesNull;
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7001, arm.Pattern.Syntax.GetLocation(),
-                union.Name, Advice(union, expression.Value, arm.Pattern, before, nullCounts)));
-            return; // A new case never gets past this arm.
         }
     }
 
-    private static void AnalyzeStatement(OperationAnalysisContext context) {
+    private static void AnalyzeStatement(OperationAnalysisContext context, UnionModel unions) {
         var statement = (ISwitchOperation)context.Operation;
-        if (UnionCases.Of(statement.Value, context.Compilation, context.CancellationToken) is not { } union) {
-            return;
-        }
+        var cancellationToken = context.CancellationToken;
+        if (UnionCases.Of(statement.Value, context.Compilation, cancellationToken) is { } union) {
+            List<ICaseClauseOperation>? catchAlls = null;
+            List<IPatternCaseClauseOperation>? unguardedPatterns = null;
+            foreach (var section in statement.Cases) {
+                foreach (var clause in section.Clauses) {
+                    if (union.IsCatchAll(clause)) {
+                        (catchAlls ??= []).Add(clause);
+                    }
 
-        List<ICaseClauseOperation>? catchAlls = null;
-        List<IPatternCaseClauseOperation>? unguardedPatterns = null;
-        foreach (var section in statement.Cases) {
-            foreach (var clause in section.Clauses) {
-                if (union.IsCatchAll(clause)) {
-                    (catchAlls ??= []).Add(clause);
-                }
-
-                if (clause is IPatternCaseClauseOperation { Guard: null } label) {
-                    (unguardedPatterns ??= []).Add(label);
-                }
-            }
-        }
-
-        if (catchAlls is null) {
-            return;
-        }
-
-        // Reference types and unions that can be empty need `null` in statements so the compiler sees no path past the switch;
-        // non-nullable custom [Union] structs (like Fprog.Option<T>) cannot be null.
-        var nullCounts = union.CanBeEmpty || !union.IsValueType || MayBeNull(statement.Value);
-        var others = new List<IPatternOperation>(unguardedPatterns?.Count ?? 0);
-        foreach (var clause in catchAlls) {
-            others.Clear();
-            if (unguardedPatterns is not null) {
-                foreach (var label in unguardedPatterns) {
-                    if (label != clause) {
-                        others.Add(label.Pattern);
+                    if (clause is IPatternCaseClauseOperation { Guard: null } label) {
+                        (unguardedPatterns ??= []).Add(label);
                     }
                 }
             }
 
-            var pattern = (clause as IPatternCaseClauseOperation)?.Pattern;
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7001,
-                pattern?.Syntax.GetLocation() ?? ((DefaultSwitchLabelSyntax)clause.Syntax).Keyword.GetLocation(),
-                union.Name, Advice(union, statement.Value, pattern, others, nullCounts)));
+            HashSet<SyntaxNode>? reportedNodes = null;
+            if (catchAlls is not null) {
+                reportedNodes = [];
+                var nullCounts = union.CanBeEmpty || !union.IsValueType || MayBeNull(statement.Value);
+                var others = new List<IPatternOperation>(unguardedPatterns?.Count ?? 0);
+                foreach (var clause in catchAlls) {
+                    others.Clear();
+                    if (unguardedPatterns is not null) {
+                        foreach (var label in unguardedPatterns) {
+                            if (label != clause) {
+                                others.Add(label.Pattern);
+                            }
+                        }
+                    }
+
+                    var pattern = (clause as IPatternCaseClauseOperation)?.Pattern;
+                    var syntax = pattern is not null ? PatternSyntax(pattern) : null;
+                    if (syntax is not null) {
+                        reportedNodes.Add(syntax);
+                    }
+
+                    context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7001,
+                        syntax?.GetLocation() ?? ((DefaultSwitchLabelSyntax)clause.Syntax).Keyword.GetLocation(),
+                        union.Name, Advice(union, statement.Value, pattern, others, nullCounts)));
+                }
+            }
+
+            // Nested subpatterns over union properties/elements inside statement labels.
+            foreach (var section in statement.Cases) {
+                foreach (var clause in section.Clauses) {
+                    if (clause is not IPatternCaseClauseOperation { Guard: null } label) {
+                        continue;
+                    }
+
+                    if (reportedNodes?.Contains(PatternSyntax(label.Pattern)) ?? false) {
+                        continue;
+                    }
+
+                    ReportNestedSubpatterns(context, unions, label.Pattern, cancellationToken);
+                }
+            }
+
+            return;
         }
+
+        // Tuples with union elements, upcast unions, and constrained generic type parameters in switch statements.
+        var fallbackName = FallbackUnionName(statement.Value, unions, cancellationToken);
+        foreach (var section in statement.Cases) {
+            foreach (var clause in section.Clauses) {
+                switch (clause) {
+                    case IDefaultCaseClauseOperation { Syntax: DefaultSwitchLabelSyntax label }
+                        when unions.GetUnionOfExpression(statement.Value, cancellationToken) is not null
+                             || unions.GetTupleWithUnionElement(statement.Value, cancellationToken) is not null:
+                        context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7001, label.Keyword.GetLocation(),
+                            fallbackName, NestedAdvice));
+                        break;
+                    case IPatternCaseClauseOperation { Guard: null } pattern:
+                        foreach (var catchAll in unions.GetCatchAlls(statement.Value, pattern.Pattern, cancellationToken)) {
+                            context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7001, catchAll.GetLocation(),
+                                fallbackName, NestedAdvice));
+                        }
+
+                        break;
+                }
+            }
+        }
+    }
+
+    private static void ReportNestedSubpatterns(
+        OperationAnalysisContext context, UnionModel unions, IPatternOperation pattern, CancellationToken cancellationToken) {
+        switch (pattern) {
+            case IBinaryPatternOperation binary:
+                ReportNestedSubpatterns(context, unions, binary.LeftPattern, cancellationToken);
+                ReportNestedSubpatterns(context, unions, binary.RightPattern, cancellationToken);
+                break;
+            case INegatedPatternOperation negated:
+                ReportNestedSubpatterns(context, unions, negated.Pattern, cancellationToken);
+                break;
+            case IRecursivePatternOperation recursive:
+                foreach (var sub in recursive.DeconstructionSubpatterns) {
+                    ReportSubpatternCatchAlls(context, unions, sub, cancellationToken);
+                }
+
+                foreach (var prop in recursive.PropertySubpatterns) {
+                    // Skip the union's own `.Value` property, which is already judged at the top level by UnionCases.
+                    if (prop.Member is IPropertyReferenceOperation { Property: { Name: "Value", ContainingType.IsUnion: true }, Instance: IInstanceReferenceOperation }) {
+                        continue;
+                    }
+
+                    ReportSubpatternCatchAlls(context, unions, prop.Pattern, cancellationToken);
+                }
+
+                break;
+            case IListPatternOperation list:
+                foreach (var element in list.Patterns) {
+                    ReportSubpatternCatchAlls(context, unions, element, cancellationToken);
+                }
+
+                break;
+        }
+    }
+
+    private static void ReportSubpatternCatchAlls(
+        OperationAnalysisContext context, UnionModel unions, IPatternOperation subpattern, CancellationToken cancellationToken) {
+        if (unions.GetUnionType(subpattern.InputType, cancellationToken) is { } nestedUnion) {
+            foreach (var catchAll in unions.GetSubpatternCatchAlls(subpattern, cancellationToken)) {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7001, catchAll.GetLocation(),
+                    nestedUnion.Type.Name, NestedAdvice));
+            }
+        } else {
+            ReportNestedSubpatterns(context, unions, subpattern, cancellationToken);
+        }
+    }
+
+    private static SyntaxNode PatternSyntax(IPatternOperation pattern) =>
+        pattern.Syntax.Parent is VarPatternSyntax varPattern ? varPattern : pattern.Syntax;
+
+    private static string FallbackUnionName(IOperation value, UnionModel unions, CancellationToken cancellationToken) {
+        if (unions.GetUnionOfExpression(value, cancellationToken) is { } direct) {
+            return direct.Type.Name;
+        }
+
+        if (unions.GetTupleWithUnionElement(value, cancellationToken) is { } tuple) {
+            foreach (var field in tuple.TupleElements) {
+                if (unions.GetUnionType(field.Type, cancellationToken) is { } elementUnion) {
+                    return elementUnion.Type.Name;
+                }
+            }
+        }
+
+        return "the union";
     }
 
     /// <summary>The pattern to write in place of the catch-all, so the fix needs no second look at the union.</summary>
@@ -161,6 +296,10 @@ public sealed class WD7001CatchAllOverUnionAnalyzer : WardAnalyzer {
         return false;
     }
 
+    private static bool MayBeNull(IOperation value) =>
+        value.Type is { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } ||
+        value.SemanticModel!.GetTypeInfo(value.Syntax).Nullability.FlowState is NullableFlowState.MaybeNull;
+
     private static bool HasVariableDesignation(SyntaxNode syntax) {
         foreach (var node in syntax.DescendantNodesAndSelf()) {
             if (node is SingleVariableDesignationSyntax) {
@@ -179,8 +318,4 @@ public sealed class WD7001CatchAllOverUnionAnalyzer : WardAnalyzer {
             static (_, _) => SyntaxFactory.Space);
         return SyntaxFacts.OneLine(stripped);
     }
-
-    private static bool MayBeNull(IOperation value) =>
-        value.Type is { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } ||
-        value.SemanticModel!.GetTypeInfo(value.Syntax).Nullability.FlowState is NullableFlowState.MaybeNull;
 }

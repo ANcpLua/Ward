@@ -9,7 +9,7 @@ people who use it; this file is for agents who change it.
 ```text
 src/Ward.Cli/Catalog.cs            every rule's text (Ward.Cli.Core): ID, old AL ID, title, message, what it catches,
                                    why it matters for agents, bad and good code, fix steps, what it leaves alone
-src/Ward.Cli/Core/                 pure core ([Fprog.FunctionalCore] per type): Text, TestProjectRules,
+src/Ward.Cli/Core/                 pure core ([Ward.FunctionalCore] per type): Text, TestProjectRules,
                                    BuildAnalysis, GeneratorCore, ScaffoldCore
 src/Ward.Cli/Program.cs, Sarif.cs, JsonOutput.cs, Generator.cs, Scaffold.cs, TestProjects.cs   imperative shell: args, console/JSON output, SARIF capture, fs, dotnet build, XML load
 src/Ward.Analyzers/WardAnalyzer.cs, Syntax.cs   base analyzer (skips generated code, concurrent) and pure syntax helpers (`Ward.SyntaxFacts`)
@@ -18,21 +18,24 @@ src/Ward.Analyzers/AsyncVoid.cs, SqlHoles.cs, ImmutableCollections.cs   detectio
                                    whether something requires the `void`, WD5001/WD5002 split SQL holes by position,
                                    WD6001/WD6002 share System.Collections.Immutable type lookup
 src/Ward.Analyzers/UnionCases.cs   what a pattern over a union takes, asked by WD7001 and WD7002, plus union helpers for WD7003
+src/Ward.Analyzers/Functional/     functional-core engine (purity, reach, guards, union model, `MemberTable.tsv`)
 src/Ward.Analyzers/Descriptors.g.cs   generated: one DiagnosticDescriptor per rule, plus WD0000 (below)
 src/Ward.Analyzers/WardProbeAnalyzer.cs  WD0000, not a rule: "Ward ran on X (N files)" when WardCheck=true
-src/Ward.Analyzers/buildTransitive/   makes the WardCheck property visible to the analyzers, and holds the
-                                   switch: <Ward>off</Ward> removes the analyzer from @(Analyzer), package installed
+src/Ward.Analyzers/buildTransitive/   `ANcpLua.Ward.props` (WardCheck + `<Ward>off</Ward>`), `ANcpLua.Ward.targets`,
+                                   `sources/WardAttributes.cs` (`[Embedded]` `[Ward.FunctionalCore]`), `sources/WardTypes.cs` (opt-in via `<WardTypes>true</WardTypes>`)
+scripts/member_table.py, member_candidates.py, member_hand_candidates.tsv   member-table verifier against the pinned SDK
 docs/rules.md, docs/rules/WD####.md   generated: index with the AL mapping, one page per rule
 docs/brief.md                      generated: `ward brief` as a file, packed into ANcpLua.Ward for agents without the CLI
 docs/ward.editorconfig             generated: every rule at its default severity, with its fix line
-tests/Ward.Tests/                  MSTest on Microsoft.Testing.Platform: rules compiled in memory, `ward` as a child process
+docs/BOUNDARIES.md, docs/model/    functional-core purity, reach, scope, entry-rule and C# 15 specifications
+tests/Ward.Tests/                  MSTest on Microsoft.Testing.Platform: rules compiled in memory, fuzzing, `ward` CLI
+tests/Ward.Functional.Tests/       MSTest suite covering Band 7–8 functional-core & union edge cases and package sources
 ```
 
 The catalog is the one place a rule's words live, so the build message, the rule page and
 `ward explain` cannot disagree. It sits in the CLI and not in the analyzer so the analyzer DLL holds
-constant descriptors (RS1017 wants constant IDs) and none of the long text. ID bands: 1xxx failures and
-results, 2xxx async, 3xxx hidden state, 4xxx hiding a problem from the tools, 5xxx security, 6xxx equality,
-7xxx unions.
+constant descriptors (RS1017 wants constant IDs) and none of the long text. ID bands: 1xxx failures and results, 2xxx async, 3xxx hidden state, 4xxx hiding a problem from the tools,
+5xxx security, 6xxx equality, 7xxx unions, 8xxx opt-in functional core (`[Ward.FunctionalCore]`).
 
 Each descriptor's message ends with `(ward explain WD####)`, and the .NET 11 SDK prints the help link
 after it (seen in a build on 2026-12-11), so an agent reading a build line finds the fix either way.
@@ -58,7 +61,7 @@ use ANcpLua.Roslyn.Utilities, so the package ships one DLL.
 ## Add a rule
 
 1. `dotnet run --project src/Ward.Cli -- new <PascalName> --band <1-9>` adds a catalog entry with the
-   next free ID and writes `src/Ward.Analyzers/Rules/WD####<Name>Analyzer.cs` (bands `1-7` are currently defined).
+   next free ID and writes `src/Ward.Analyzers/Rules/WD####<Name>Analyzer.cs` (bands `1-8` are currently defined).
 2. Fill every `TODO` of the entry. The message is one sentence without a period (RS1032) and names the
    value at fault through `{0}`; the fix steps are edits an agent can make without knowing intent the
    code does not show. A rule whose fix needs that intent stays out: ANcpLua.Analyzers 3.2 measured
@@ -86,25 +89,30 @@ is deleted that way.
 
 ```bash
 heavy dotnet build Ward.slnx -c Release          # warnings are errors in Release (ANcpLua.NET.Sdk)
+python3 -B scripts/member_table.py               # member table matches the pinned SDK's reference pack
 dotnet artifacts/bin/Ward.Cli/release/ward.dll gen --check   # exit 1 on drift, or an analyzer file without a catalog entry
 dotnet tool restore
 dotnet tool run ref -- effects artifacts/bin/Ward.Cli/release/ward.dll --type 'Ward.Cli.Core.*' --pure
 dotnet tool run ref -- effects artifacts/bin/Ward.Analyzers/release/Ward.Analyzers.dll --pure \
   --type 'Ward.SyntaxFacts' --type 'Ward.AsyncVoid' --type 'Ward.SqlHoles' \
   --type 'Ward.ImmutableCollections' --type 'Ward.UnionCases' --type 'Ward.Descriptors'
-! git grep -n '"FP0901' -- '*.cs'
+dotnet tool run ref -- check src/Ward.Analyzers/Ward.Analyzers.csproj --forbid-package 'Microsoft.CodeAnalysis.Workspaces*'
+dotnet tool run ref -- reflection artifacts/bin/Ward.Analyzers/release/Ward.Analyzers.dll --fail-on-findings
+! git grep -n -E 'SuppressMessage\([^)]*"WD8901|pragma warning disable[^\n]*WD8901' -- 'src/'
 heavy dotnet test --solution Ward.slnx -c Release --no-build
 ```
 
 The build takes ANcpLua.NET.Sdk, MSTest.Sdk and the .NET SDK at the versions in `global.json`;
-`Directory.Build.props` names ANcpLua.NET.Sdk once. `Ward.Cli.Core` types carry `[Fprog.FunctionalCore]`
-(`ANcpLua.Fprog.Analyzers`, `PrivateAssets="all"`) and are held pure by both the Fprog build rules and
-`ref effects --type 'Ward.Cli.Core.*' --pure`; the six shared `Ward.Analyzers` helper/descriptor types
+`Directory.Build.props` names ANcpLua.NET.Sdk once. `Ward.Cli` dogfoods `Ward.Analyzers` directly from
+source (`OutputItemType="Analyzer"`) along with `WardAttributes.cs` and `WardTypes.cs`; `Ward.Cli.Core`
+types carry `[Ward.FunctionalCore]` and are held pure by both Ward's Band 8 build rules and
+`ref effects --type 'Ward.Cli.Core.*' --pure`. The six shared `Ward.Analyzers` helper/descriptor types
 (`Ward.SyntaxFacts`, `Ward.AsyncVoid`, `Ward.SqlHoles`, `Ward.ImmutableCollections`, `Ward.UnionCases`,
-`Ward.Descriptors`) are held pure by `ref effects --pure` (without referencing `ANcpLua.Fprog.Analyzers`).
+`Ward.Descriptors`) are held pure by `ref effects --pure`.
 `heavy` (~/.local/bin) makes heavy steps on this Mac take turns; exit 75 means retry. Both `ci.yml` and
-`publish.yml` run the full gate (Release build with warnings as errors, `gen --check`, `dotnet tool restore`,
-both `ref effects --pure` checks, the `FP0901` guard, and tests) before `publish.yml` packs.
+`publish.yml` run the full gate (Release build with warnings as errors, `member_table.py`, `gen --check`,
+`dotnet tool restore`, both `ref effects --pure` checks, `ref check`, `ref reflection`, the `WD8901` guard,
+and tests) before `publish.yml` packs.
 
 ## Tests
 
@@ -160,8 +168,8 @@ Before an agent run, measure: build scratch clones with the analyzer DLL attache
 ## Release
 
 A pushed tag publishes. `.github/workflows/publish.yml` runs on `v*`: the full gate (Release build with
-warnings as errors, `gen --check`, `dotnet tool restore`, `ref effects --pure` on `ward.dll` and
-`Ward.Analyzers.dll`, the `FP0901` guard, and the tests), pack of both packages with the tag's version, push to nuget.org through trusted
+warnings as errors, `member_table.py`, `gen --check`, `dotnet tool restore`, `ref effects --pure` on `ward.dll` and
+`Ward.Analyzers.dll`, `ref check`, `ref reflection`, the `WD8901` guard, and the tests), pack of both packages with the tag's version, push to nuget.org through trusted
 publishing (`NuGet/login` as ANcpLua; nuget.org's policy names this repository and `publish.yml` with no
 environment, so the file keeps its name), and the GitHub release with both `.nupkg` files, a prerelease
 when the tag has a `-`. 0.1.0 was the first version on nuget.org (2026-12-11); 0.0.1-pre to 0.0.3-pre
@@ -173,7 +181,7 @@ exist only as GitHub prereleases.
    (`https://api.nuget.org/v3-flatcontainer/ancplua.ward/index.json`), which listed new versions some
    minutes after the push for other ANcpLua packages.
 
-0.x says the API and the rule set may still change. The tag sets a release's version;
+1.0.0 is the unified release that absorbed `ANcpLua.Fprog.Analyzers`. The tag sets a release's version;
 `VersionPrefix` in `Directory.Build.props` counts for local builds, whose `-local` keeps a local pack from
 having a published version's number.
 

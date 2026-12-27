@@ -1,14 +1,18 @@
 using System.Collections.Immutable;
 using System.Text.Json;
-using Fprog;
+using Ward;
 using Ward.Cli.Core;
 
 namespace Ward.Cli;
 
-internal sealed record SarifCapture(
-    ImmutableArray<DiagnosticRecord> Diagnostics,
-    ImmutableArray<RanRecord> Runs,
-    int FileCount);
+internal sealed class SarifCapture(
+    ImmutableArray<DiagnosticRecord> diagnostics,
+    ImmutableArray<RanRecord> runs,
+    int fileCount) {
+    public ImmutableArray<DiagnosticRecord> Diagnostics { get; } = diagnostics;
+    public ImmutableArray<RanRecord> Runs { get; } = runs;
+    public int FileCount { get; } = fileCount;
+}
 
 internal sealed class SarifSession : IDisposable {
     private const string TargetsContent = """

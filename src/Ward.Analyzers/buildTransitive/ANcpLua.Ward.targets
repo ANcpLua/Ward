@@ -1,0 +1,17 @@
+<Project>
+  <!-- Evaluated after the project body so <Ward>, <WardTypes>, <WardNoAttributes> and <DefineConstants>
+       set in the .csproj are already known. Enable <WardTypes>true</WardTypes> only in the single owning
+       domain .csproj (not in Directory.Build.props across referencing projects, which triggers CS0436).
+       Works with both PackageReference and GlobalPackageReference (with or without CPM); no contentFiles
+       copy exists, so nothing is added twice. -->
+  <ItemGroup Condition="'$(Ward)' != 'off' AND '$(MSBuildProjectExtension)' == '.csproj'">
+    <Compile Include="$(MSBuildThisFileDirectory)sources/WardAttributes.cs"
+             Link="Ward/WardAttributes.cs"
+             Visible="false"
+             Condition="'$(WardNoAttributes)' != 'true'" />
+    <Compile Include="$(MSBuildThisFileDirectory)sources/WardTypes.cs"
+             Link="Ward/WardTypes.cs"
+             Visible="false"
+             Condition="'$(WardTypes)' == 'true' OR $([System.String]::Copy(';$(DefineConstants);').Contains(';WARD_TYPES;'))" />
+  </ItemGroup>
+</Project>

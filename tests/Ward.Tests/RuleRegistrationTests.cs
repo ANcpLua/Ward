@@ -1,4 +1,4 @@
-using Fprog;
+using Ward;
 using Ward.Cli.Core;
 
 namespace Ward.Tests;
@@ -13,6 +13,13 @@ public sealed class RuleRegistrationTests(TestContext testContext) {
     private const string AspNetCoreStubs = """
         namespace Microsoft.AspNetCore.Http { public static class Results { public static object BadRequest(object? error) => error!; } }
         namespace Microsoft.AspNetCore.Mvc { public abstract class ControllerBase { } }
+        """;
+
+    private const string WardCoreStub = """
+        namespace Ward {
+            [System.AttributeUsage(System.AttributeTargets.Assembly | System.AttributeTargets.Class | System.AttributeTargets.Struct | System.AttributeTargets.Interface | System.AttributeTargets.Enum | System.AttributeTargets.Delegate)]
+            public sealed class FunctionalCoreAttribute : System.Attribute { }
+        }
         """;
 
     private static readonly Dictionary<string, string> s_truePositives = new(StringComparer.Ordinal) {
@@ -117,6 +124,125 @@ public sealed class RuleRegistrationTests(TestContext testContext) {
             public sealed record Cat; public sealed record Dog; public union Pet(Cat, Dog);
             public static class Pets { public static Pet None() => default; }
             """,
+        ["WD7004"] = """
+            public closed record Payment;
+            public record CardPayment(decimal Amount) : Payment;
+            """,
+        ["WD7005"] = """
+            public sealed record Cat; public sealed record Dog; public union Pet(Cat, Dog);
+            public static class Pets { public static bool IsCat(Pet p) => p is Cat; }
+            """,
+        ["WD8101"] = WardCoreStub + """
+            [Ward.FunctionalCore]
+            public static class C { public static void Run(int x) { _ = x; } }
+            """,
+        ["WD8102"] = """
+            using System;
+            [Ward.FunctionalCore]
+            public static class C { public static DateTimeOffset Now() => DateTimeOffset.UtcNow; }
+            """ + WardCoreStub,
+        ["WD8103"] = """
+            [Ward.FunctionalCore]
+            public static class C { public static int Halve(int x, out int rem) { rem = x % 2; return x / 2; } }
+            """ + WardCoreStub,
+        ["WD8104"] = """
+            using System.Collections.Generic;
+            [Ward.FunctionalCore]
+            public static class C { public static int Add(List<int> items, int x) { items.Add(x); return items.Count; } }
+            """ + WardCoreStub,
+        ["WD8105"] = """
+            [Ward.FunctionalCore]
+            public struct Meter {
+                private readonly int _n;
+                public Meter(int n) => _n = n;
+                public int Clear() { var old = _n; this = default; return old; }
+            }
+            """ + WardCoreStub,
+        ["WD8106"] = """
+            [Ward.FunctionalCore]
+            public static class C { public static string Text(decimal d) => d.ToString(); }
+            """ + WardCoreStub,
+        ["WD8107"] = """
+            [Ward.FunctionalCore]
+            public static class C { public static int Read(int x) { unsafe { return x; } } }
+            """ + WardCoreStub,
+        ["WD8201"] = """
+            [Ward.FunctionalCore]
+            public sealed class C { private int _n = 1; public int N() => _n; }
+            """ + WardCoreStub,
+        ["WD8202"] = """
+            [Ward.FunctionalCore]
+            public sealed class C { public string Name { get; set; } = ""; }
+            """ + WardCoreStub,
+        ["WD8203"] = """
+            using System.Collections.Generic;
+            [Ward.FunctionalCore]
+            public sealed record C(List<string> Tags);
+            """ + WardCoreStub,
+        ["WD8301"] = """
+            using System;
+            [Ward.FunctionalCore]
+            public static class C { public static int Positive(int x) => x > 0 ? x : throw new ArgumentOutOfRangeException(nameof(x)); }
+            """ + WardCoreStub,
+        ["WD8302"] = """
+            [Ward.FunctionalCore]
+            public static class C { public static int Div(int a, int b) => a / b; }
+            """ + WardCoreStub,
+        ["WD8303"] = """
+            [Ward.FunctionalCore]
+            public static class C { public static string? Find(string s) => s; }
+            """ + WardCoreStub,
+        ["WD8304"] = """
+            using System.Collections.Immutable;
+            [Ward.FunctionalCore]
+            public static class C { public static ImmutableArray<int> Empty() => default; }
+            """ + WardCoreStub,
+        ["WD8401"] = """
+            [Ward.FunctionalCore]
+            public class C { public int Value { get; init; } }
+            """ + WardCoreStub,
+        ["WD8405"] = """
+            [Ward.FunctionalCore]
+            public static class C { public static (bool Found, string Value) Lookup(int id) => (id > 0, "ok"); }
+            """ + WardCoreStub,
+        ["WD8601"] = """
+            [Ward.FunctionalCore]
+            public static class C { public static bool IsText(object value) => value is string; }
+            """ + WardCoreStub,
+        ["WD8701"] = """
+            using System;
+            [Ward.FunctionalCore]
+            public static class C {
+                public static Func<int, int> Adder(int seed) {
+                    var offset = seed;
+                    Func<int, int> f = x => x + offset;
+                    offset = seed + 1;
+                    return f;
+                }
+            }
+            """ + WardCoreStub,
+        ["WD8801"] = """
+            [Ward.FunctionalCore]
+            public static class C { public static int Guarded(object gate, int x) { lock (gate) return x; } }
+            """ + WardCoreStub,
+        ["WD8802"] = """
+            using System.Threading.Tasks;
+            [Ward.FunctionalCore]
+            public static class C { public static int Count(Task<int> work) => 1; }
+            """ + WardCoreStub,
+        ["WD8803"] = """
+            [Ward.FunctionalCore]
+            public interface ICore { int Compute(int x); }
+            public sealed class Shell : ICore { public int Compute(int x) => x; }
+            """ + WardCoreStub,
+        ["WD8901"] = """
+            [Ward.FunctionalCore]
+            public static class C {
+            #pragma warning disable WD8301
+                public static int Value(int x) => x + 1;
+            #pragma warning restore WD8301
+            }
+            """ + WardCoreStub,
     };
 
     internal static IReadOnlyDictionary<string, string> TruePositives => s_truePositives;

@@ -1,4 +1,4 @@
-using Fprog;
+using Ward;
 using Ward.Cli.Core;
 
 namespace Ward.Cli;

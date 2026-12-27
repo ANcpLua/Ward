@@ -1,3 +1,5 @@
+using Ward.Functional;
+
 namespace Ward.Rules;
 
 /// <summary>`DateTime.Now`, `UtcNow` and the DateTimeOffset pair where TimeProvider exists. Migrated from AL1701.</summary>
@@ -20,6 +22,10 @@ public sealed class WD3001SystemClockReadAnalyzer : WardAnalyzer {
         });
 
     private static void Analyze(OperationAnalysisContext context, INamedTypeSymbol timeProvider, INamedTypeSymbol dateTime, INamedTypeSymbol? dateTimeOffset) {
+        if (CoreScope.IsInCore(context.ContainingSymbol)) {
+            return;
+        }
+
         var property = ((IPropertyReferenceOperation)context.Operation).Property;
         var replacement = property.Name switch {
             "Now" => "GetLocalNow",

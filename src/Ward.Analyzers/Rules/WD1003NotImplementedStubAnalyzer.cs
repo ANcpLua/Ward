@@ -1,3 +1,5 @@
+using Ward.Functional;
+
 namespace Ward.Rules;
 
 /// <summary>`throw new NotImplementedException()`: a placeholder that compiles. New in Ward.</summary>
@@ -13,6 +15,10 @@ public sealed class WD1003NotImplementedStubAnalyzer : WardAnalyzer {
         });
 
     private static void Analyze(OperationAnalysisContext context, INamedTypeSymbol notImplemented) {
+        if (CoreScope.IsInCore(context.ContainingSymbol)) {
+            return;
+        }
+
         if (ContainsNotImplemented(((IThrowOperation)context.Operation).Exception, notImplemented)) {
             context.ReportDiagnostic(Diagnostic.Create(
                 Descriptors.WD1003,

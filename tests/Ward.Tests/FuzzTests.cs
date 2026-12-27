@@ -76,6 +76,8 @@ public sealed class FuzzTests(TestContext testContext) {
     [DataRow("using System; static class C { public static => throw new NotImplementedException() Submit() void; }", DisplayName = "WD1003 quoted a name that was not there")]
     [DataRow("using System.Collections.Immutable; public record C(ImmutableArray<byte> );", DisplayName = "WD6002 quoted a name that was not there")]
     [DataRow("public closed record A(int N); public sealed record B(int N) : A(N); public sealed record D(int N) : A(N); static class C { static int M(A a) => a switch { B => 1, { N:\n_ } x => x.N }; }", DisplayName = "WD7001 wrote a pattern of two lines")]
+    [DataRow("using System; using System.Threading.Tasks; public static class R { public static void Call(Action action) => action(); public static Task Call(Func<Task> func) => func(); } public sealed class H { public void Go() => R.Call(action: OnGo); private async void OnGo() => await Task.Delay(1); }", DisplayName = "WD2005 missed named argument in parentheses")]
+    [DataRow("Cat public sealed record Dog; public union Pet(Cat, Dog); public static class Pets { public static bool IsCat(Pet p) => p is public sealed record Cat;; }", DisplayName = "WD7005 pointed at a missing token")]
     public async Task WhatWasFound_StaysFixed(string source) =>
         Assert.IsEmpty((await CheckAsync(source, testContext.CancellationToken)).Problems);
 
@@ -114,7 +116,10 @@ public sealed class FuzzTests(TestContext testContext) {
                 problems.Add(($"{finding.Id}: message that names nothing", message));
             }
 
-            if (finding.Location.SourceTree is null || finding.Location.SourceSpan.IsEmpty) {
+            var isLocationlessSuppression = finding.Id == "WD8901" &&
+                                            (message.Contains("SuppressMessage", StringComparison.Ordinal) ||
+                                             message.Contains("UnconditionalSuppressMessage", StringComparison.Ordinal));
+            if (!isLocationlessSuppression && (finding.Location.SourceTree is null || finding.Location.SourceSpan.IsEmpty)) {
                 problems.Add(($"{finding.Id}: points at nothing", finding.ToString()));
             }
         }

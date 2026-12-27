@@ -12,8 +12,9 @@ agent can apply without guessing intent.
 | `ANcpLua.Ward` | the analyzers (`WD` rule IDs), referenced by a project |
 | `ANcpLua.Ward.Cli` | the .NET tool; the command is `ward` |
 
-Ward started on 2026-12-11 from the rules of ANcpLua.Analyzers that caught real defects; `docs/rules.md`
-maps each old `AL` ID to its `WD` ID or says why it did not come along.
+Ward started on 2026-12-11 from the rules of ANcpLua.Analyzers that caught real defects, and
+absorbed `ANcpLua.Fprog.Analyzers` in 1.0.0 without legacy `FP` shims or IDs; `docs/rules.md` maps
+each old `AL` ID to its `WD` ID or says why it did not come along.
 
 ## Use
 
@@ -21,7 +22,7 @@ Both packages are on nuget.org. In a repository, the analyzers go in as a packag
 command as a local tool, so every agent there runs the same version as `dotnet ward`:
 
 ```xml
-<PackageReference Include="ANcpLua.Ward" Version="0.5.1" PrivateAssets="all" />
+<PackageReference Include="ANcpLua.Ward" Version="1.0.0" PrivateAssets="all" />
 ```
 
 ```sh
@@ -61,9 +62,10 @@ An incremental build prints no warnings for a project that is up to date, so `do
 `ward check` rebuilds everything for that reason.
 
 `--json` prints structured JSON to stdout (with build status on stderr for `ward check`) for both
-`ward why` and `ward check`: exit code, counts, grouped `rules[]` with `path`/`line`/`column`/`endLine`/`endColumn`
-locations (`endLine`/`endColumn` carry full end spans when provided by SARIF or 4-number build lines,
-and otherwise match `line`/`column`), `fix[]` steps, `leaveAlone`, `otherDiagnostics`, and for
+`ward why` and `ward check`: exit code, counts, grouped `rules[]` (each containing `findings[]` with
+`path`/`line`/`column`/`endLine`/`endColumn`/`severity`/`message`/`project`/`isTest`, where
+`endLine`/`endColumn` carry full end spans when provided by SARIF or 4-number build lines, and
+otherwise match `line`/`column`), `fix[]` steps, `leaveAlone`, `otherDiagnostics`, and for
 `ward check` also `buildSucceeded`, `projectsAnalyzed`, `filesAnalyzed`, `source` (`"sarif"` or
 `"console"`), and `buildErrors`. `ward check` captures Roslyn SARIF v2.1 output through a temporary
 MSBuild targets file and falls back to parsing console lines when the command already passes
@@ -73,14 +75,41 @@ valid `.sarif` file with a `runs` array.
 `--skip-tests` drops the findings of test projects: a project whose file uses `MSTest.Sdk`, sets
 `IsTestProject` or `IsTestingPlatformApplication` to `true`, or references a test framework package
 (MSTest, xUnit, NUnit, TUnit, Microsoft.NET.Test.Sdk). `ward check` records each compiled project's
-path alongside its SARIF file, while `ward why` (and console fallback) reads the `[...csproj]` at
+path alongside its SARIF file, while `ward why` (and console fallback) reads the `[...proj]` at
 the end of each build line; a test framework that a `Directory.Build.props` adds is not seen.
 
 ## Rules
 
-See [docs/rules.md](docs/rules.md). Every rule is a warning by default; a repository changes one in its
-`.editorconfig` (`dotnet_diagnostic.WD2002.severity = none`, with a comment that says why).
+See [docs/rules.md](docs/rules.md). Bands 1–7 (`WD1001`–`WD7005`) are warnings by default and apply
+across the compilation (the union rules `WD7001`–`WD7005` and `WD3001` skip test assemblies, and
+`WD3001` also requires `System.TimeProvider` to exist in the compilation). Band 8 (`WD8101`–`WD8901`,
+category `Functional`) is opt-in and defaults to `Error` on code marked `[Ward.FunctionalCore]` or
+`[assembly: Ward.FunctionalCore]`, with `WD8803` checking non-core types that extend or implement
+a core type and `WD8901` checking source suppressions and generated-code marks reaching core
+declarations ([docs/model/scope.md](docs/model/scope.md)). A repository adjusts severities of
+configurable rules in `.editorconfig` (`dotnet_diagnostic.WD2002.severity = none`, with a comment
+that says why); `WD8901` is tagged `NotConfigurable` and cannot be lowered or disabled via
+`.editorconfig`, `<NoWarn>`, or `#pragma` ([docs/rules/WD8901.md](docs/rules/WD8901.md)).
+
+### Functional core (`[Ward.FunctionalCore]` and `<WardTypes>`)
+
+`ANcpLua.Ward` compiles `[Ward.FunctionalCore]` (`WardAttributes.cs`, marked
+`[Microsoft.CodeAnalysis.Embedded]` so projects with `InternalsVisibleTo` stay warning-free) into
+referencing C# projects through `buildTransitive/ANcpLua.Ward.targets`. Opt out of the embedded
+attribute with `<WardNoAttributes>true</WardNoAttributes>`.
+
+To also compile Ward's eight `public` functional-core types (`Ward.Option<T>`, `Ward.Some<T>`,
+`Ward.None`, `Ward.Result<T, TError>`, `Ward.Ok<T>`, `Ward.Error<TError>`,
+`Ward.EquatableArray<T>`, and its static collection-builder companion `Ward.EquatableArray`), set
+`<WardTypes>true</WardTypes>` (or define `WARD_TYPES`) **only in the single owning domain
+`.csproj`** — never in `Directory.Build.props` across referencing projects, which triggers `CS0436`.
+
+To mark trusted third-party pure namespaces or types for `WD8801`, set `ward_pure_apis` in
+`.editorconfig` (for example `ward_pure_apis = System.Text.RegularExpressions`). See
+[docs/BOUNDARIES.md](docs/BOUNDARIES.md) and [docs/model/purity.md](docs/model/purity.md) for the
+functional-core model.
 
 `<Ward>off</Ward>` in a project or `Directory.Build.props` turns all of Ward off while the package stays
-installed: the analyzer leaves the compilation (since 0.1.2; checked 2026-12-12 with WD1001 on SDK 11.0.101).
+installed: the analyzer leaves the compilation and neither `WardAttributes.cs` nor `WardTypes.cs` is
+added (since 0.1.2; checked 2026-12-12 with WD1001 on SDK 11.0.101).
 ANcpLua.NET.Sdk installs Ward in every C# project, so this switch is how a repository says no.

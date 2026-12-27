@@ -1,17 +1,17 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.RegularExpressions;
-using Fprog;
+using Ward;
 
 namespace Ward.Cli.Core;
 
-[Fprog.FunctionalCore]
+[Ward.FunctionalCore]
 internal sealed record ScaffoldRequest(string Name, int Band);
 
-[Fprog.FunctionalCore]
+[Ward.FunctionalCore]
 internal sealed record ScaffoldResult(string Id, string UpdatedCatalog, string AnalyzerSource, string Output);
 
-[Fprog.FunctionalCore]
+[Ward.FunctionalCore]
 internal static partial class ScaffoldCore {
     public const string Marker = "        // `ward new` inserts a rule above this line.";
 
@@ -28,7 +28,7 @@ internal static partial class ScaffoldCore {
         if (args.AsSpan() is not [var name, .. var rest] || !PascalCase().IsMatch(name)) {
             return new Error<string>(
                 "ward new: give a PascalCase name, such as `ward new ResultIgnoredInLoop --band 1`.\n"
-                + "Bands: 1 failures and results, 2 async, 3 hidden state, 4 hiding problems from tools, 5 security, 6 equality, 7 unions.\n");
+                + "Bands: 1 failures and results, 2 async, 3 hidden state, 4 hiding problems from tools, 5 security, 6 equality, 7 unions, 8 functional core.\n");
         }
 
         var band = 1;

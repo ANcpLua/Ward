@@ -1,3 +1,5 @@
+using Ward.Functional;
+
 namespace Ward.Rules;
 
 /// <summary>`using` of an IAsyncDisposable in async code. Migrated from AL1304.</summary>
@@ -40,6 +42,10 @@ public sealed class WD2003AwaitUsingAnalyzer : WardAnalyzer {
         INamedTypeSymbol asyncDisposable,
         IMethodSymbol disposeAsync,
         ImmutableArray<INamedTypeSymbol> syncDefaults) {
+        if (CoreScope.IsInCore(context.ContainingSymbol)) {
+            return;
+        }
+
         SyntaxToken usingKeyword;
         VariableDeclarationSyntax? declaration;
         ExpressionSyntax? expression;

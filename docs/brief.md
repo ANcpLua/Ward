@@ -1,4 +1,4 @@
-Ward rules for C# you write. A build reports each as a warning; `ward explain <ID>` or docs/rules/<ID>.md has bad and good code.
+Ward rules for C# you write. General and union rules report as warnings, and `[Ward.FunctionalCore]` rules report as errors; `ward explain <ID>` or docs/rules/<ID>.md has bad and good code.
 - WD1001 Do not swallow an exception in a catch-all
   reports: A `catch`, `catch (Exception)` or `catch (Exception ex)` without a `when` filter whose block neither throws nor reads the exception variable: an empty block, or one that only returns a constant (`return null;`, `return default;`, `return false;`, `return;`), `continue;` or `break;`.
   instead: Catch the type the code expects (`FormatException`, `IOException`, `HttpRequestException`) instead of `Exception`.
@@ -57,8 +57,80 @@ Ward rules for C# you write. A build reports each as a warning; `ward explain <I
   reports: An arm or label of a `switch` over a C# 15 `union` or `closed` class that would also take a case that does not exist yet: `_`, `default:`, `var x`, `{ }`, `object`, `not Cat`, a base type every case has, or any combination that comes to the same.
   instead: Replace the pattern with the one the message gives; it can be pasted as it is.
 - WD7002 Give each case of a union a label in a switch statement
-  reports: A `switch` statement over a C# 15 `union` or `closed` class with a case that no label ever takes, and without a label that takes all the rest.
-  instead: Add a `case` label for each case the message lists, with what the code should do for it.
+  reports: A `switch` statement over a C# 15 `union`, `closed` class, constrained type parameter or upcast union with a case that no unguarded label handles, and without a label that takes all the rest.
+  instead: Add an unguarded `case` label for each case the message lists, with what the code should do for it.
 - WD7003 Create a union from one of its cases
-  reports: `default`, `default(Pet)`, `new Pet()` and `new()` where the type is a C# 15 `union`, also as the default value of a parameter.
+  reports: `default`, `default(Pet)`, `new Pet()` and `new()` where the type is a C# 15 `union` or custom `[Union]` struct with an auto-property `Value`, also as the default value of a parameter.
   instead: For "nothing", make the type nullable (`Pet?`) and use `null`, in a conditional `(Pet?)null`; the compiler then asks each switch for a `null` arm.
+- WD7004 Declare a closed class case sealed or closed
+  reports: A direct subtype of a C# 15 `closed` class or record that carries neither `sealed` nor `closed`.
+  instead: Add `sealed` to a leaf case.
+- WD7005 Match union cases in a switch
+  reports: An `is` expression whose pattern names a type, or an `as` expression, applied to a C# 15 `union` or `closed` class outside a `switch`.
+  instead: Replace the `is` or `as` test with a `switch` expression or `switch` statement that handles every case of the union.
+- WD8101 Return a value in place of void in the functional core
+  reports: Inside `[Ward.FunctionalCore]`, a `void` method, operator, local function, delegate declaration, `Action`-style delegate type, or lambda becoming a `void` delegate.
+  instead: Return the computed value or updated immutable state instead of `void`.
+- WD8102 Take every input of the functional core as an argument
+  reports: Inside `[Ward.FunctionalCore]`, reads of hidden inputs (clock, timezone, culture, random, platform constants, process-wide state, non-deterministic `GetHashCode`, or hash-ordered collection iteration order).
+  instead: Pass the value (timestamp, seed, culture, comparer) in as a parameter from the imperative shell.
+- WD8103 Return every output as part of the result in the functional core
+  reports: Inside `[Ward.FunctionalCore]`, a `ref` or `out` parameter on any member.
+  instead: Return the outputs as a record, a tuple, `Ward.Option<T>` or `Ward.Result<T, TError>`.
+- WD8104 Return a changed copy instead of writing through a parameter
+  reports: Inside `[Ward.FunctionalCore]`, assignments, mutating calls or `ref`/`out` writes targeting memory reached from a parameter.
+  instead: Take an immutable type (`ImmutableArray<T>`, record) and return the changed copy instead of mutating the argument.
+- WD8105 Keep state as constructed and return a new instance
+  reports: Inside `[Ward.FunctionalCore]`, mutations of fields, collections reached from fields, event subscriptions, `this = ...` outside struct constructors, or `field` writes outside `init`.
+  instead: Return a new instance (or `this with { ...
+- WD8106 Pass the culture or comparer explicitly
+  reports: Inside `[Ward.FunctionalCore]`, culture-dependent formatting, parsing, string comparison, string sorting, `orderby` on strings, span binary search on strings, or sorted collections of strings without an explicit comparer.
+  instead: Pass `CultureInfo.InvariantCulture` (or a culture parameter) when formatting or parsing.
+- WD8107 Use spans in place of pointers and unsafe code in the functional core
+  reports: Inside `[Ward.FunctionalCore]`, pointer types, function pointers, `&` address-of, `fixed`, `unsafe` modifiers/blocks, and `unsafe(...)` expressions.
+  instead: Use `ReadOnlySpan<T>` / `Span<T>` instead of pointers and `unsafe`.
+- WD8201 Keep fields and primary-constructor parameters immutable in the functional core
+  reports: Inside `[Ward.FunctionalCore]`, a non-`readonly` non-`const` field or a primary-constructor parameter that is mutated in a member body.
+  instead: Mark the field `readonly` or `const`.
+- WD8202 Use init or get-only properties in the functional core
+  reports: Inside `[Ward.FunctionalCore]`, any property with a `set` accessor.
+  instead: Replace `set;` with `init;`, or remove `set;` for a get-only property.
+- WD8203 Hold immutable collections in the functional core
+  reports: Inside `[Ward.FunctionalCore]`, a field or property typed as an array, `StringBuilder`, `Memory<T>`, `ArraySegment<T>`, any `System.Collections(.Generic/.ObjectModel)` type, or an immutable collection `Builder`.
+  instead: Use `ImmutableArray<T>`, `Ward.EquatableArray<T>`, `ImmutableDictionary<K, V>`, `FrozenDictionary<K, V>`, or `string`.
+- WD8301 Return failures as values in the functional core
+  reports: Inside `[Ward.FunctionalCore]`, `throw` statements, `throw` expressions, exception `Throw...` helpers, and calls to `[DoesNotReturn]` members.
+  instead: Return `Ward.Result<T, TError>`, `Ward.Option<T>`, or a domain union carrying the failure case.
+- WD8302 Use total operations in the functional core
+  reports: Inside `[Ward.FunctionalCore]`, partial operations whose preconditions are not proven by a dominating guard: integer division/remainder, unchecked indexers, `First`/`Single`, `Parse`, dictionary `[]`, downcasts, covariant array stores, and partial framework members in `MemberTable.tsv`.
+  instead: Guard the precondition before the call (e.g.
+- WD8303 Represent missing results explicitly in the functional core
+  reports: Inside `[Ward.FunctionalCore]`, returning `null` or nullable `default`, writing `T?` in a return type, or using the null-forgiving operator `!`.
+  instead: Return `Ward.Option<T>` (or `Ward.Result<T, TError>` / a domain union) instead of `T?` and `null`.
+- WD8304 Create an empty ImmutableArray<T> with [] or ImmutableArray<T>.Empty
+  reports: Inside `[Ward.FunctionalCore]`, `default`, `default(ImmutableArray<T>)`, `new ImmutableArray<T>()`, or target-typed `new()` for `ImmutableArray<T>`.
+  instead: Write `[]` or `ImmutableArray<T>.Empty` instead of `default` or `new()`.
+- WD8401 Declare a core class sealed, static or closed
+  reports: Inside `[Ward.FunctionalCore]`, a class or record that carries neither `sealed`, `static` nor `closed`.
+  instead: Add `sealed` (or `static` for utility classes, or `closed` for union hierarchies).
+- WD8405 Return a union instead of a flag tuple
+  reports: Inside `[Ward.FunctionalCore]`, a tuple containing a `bool` alongside another type in a return type, property, delegate, or positional record property.
+  instead: Return `Ward.Option<T>`, `Ward.Result<T, TError>`, or a domain union.
+- WD8601 Work through the static type instead of testing the runtime type
+  reports: Inside `[Ward.FunctionalCore]`, `is`/`as`/switch type tests, downcasts or `GetType()` on `object`, `dynamic` or type parameters, `typeof(T)` of a type parameter, and any written `dynamic`.
+  instead: Model the finite set of alternatives as a `union` or `closed` class, or constrain the generic type parameter.
+- WD8701 Capture a variable that is assigned once, or pass the value in
+  reports: Inside `[Ward.FunctionalCore]`, a lambda, anonymous method or local function that captures a variable reassigned anywhere after declaration.
+  instead: Capture a local assigned once, or pass the value as a parameter to the closure.
+- WD8801 Keep Shell types and locks outside the functional core
+  reports: Inside `[Ward.FunctionalCore]`, references to non-core/Shell types (I/O, HTTP, DI, reflection, concurrency primitives, unmarked project types) and `lock` statements.
+  instead: Move I/O, locking and shell calls to the imperative shell and pass plain values into the core.
+- WD8802 Keep asynchronous work outside the functional core
+  reports: Inside `[Ward.FunctionalCore]`, references to `Task`, `ValueTask`, `IAsyncEnumerable<T>`, `IAsyncDisposable`, awaiters, and `async` lambdas or methods.
+  instead: Await the asynchronous work in the shell and pass the plain value into the core.
+- WD8803 Keep implementations of core types in the functional core
+  reports: A type outside `[Ward.FunctionalCore]` that derives from a `[Ward.FunctionalCore]` class or implements a `[Ward.FunctionalCore]` interface.
+  instead: Mark the implementing type `[Ward.FunctionalCore]` if it is pure, or use composition in the shell instead of inheritance.
+- WD8901 Switch rules off in .editorconfig, not in the source of the functional core
+  reports: Inside `[Ward.FunctionalCore]`, `#pragma warning disable` naming a `WD` rule or no rule, `[SuppressMessage]`/`[UnconditionalSuppressMessage]` for a `WD` rule, `[GeneratedCode]`, `<auto-generated>` headers, and generated file names covering core declarations.
+  instead: Remove the suppression or generated-code mark and fix the core code as the reported rule says.

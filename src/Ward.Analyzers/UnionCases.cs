@@ -166,13 +166,6 @@ internal sealed class UnionCases {
 
     public Takes TakesNull(IPatternOperation pattern) => Ask(pattern, null, Subject.Null, IsReadFromValue);
 
-    /// <summary>
-    ///     True for a label that is about this case: one that would also take a case nobody has thought of yet, such as
-    ///     `case { } when stopping`, says nothing about it.
-    /// </summary>
-    public bool Names(IPatternCaseClauseOperation label, ITypeSymbol @case) =>
-        TakesNewCase(label.Pattern) is Takes.Never && TakesCase(label.Pattern, @case) is not Takes.Never;
-
     /// <summary>True for `default` and for a label without a guard whose pattern takes a case added later.</summary>
     public bool IsCatchAll(ICaseClauseOperation clause) =>
         clause is IDefaultCaseClauseOperation ||

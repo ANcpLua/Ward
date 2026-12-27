@@ -1,5 +1,5 @@
 using System.Collections.Immutable;
-using Fprog;
+using Ward;
 using Microsoft.CodeAnalysis;
 using Ward.Cli.Core;
 using Microsoft.CodeAnalysis.Diagnostics;

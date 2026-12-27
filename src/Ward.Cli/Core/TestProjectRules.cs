@@ -1,15 +1,15 @@
 using System.Collections.Immutable;
-using Fprog;
+using Ward;
 
 namespace Ward.Cli.Core;
 
-[Fprog.FunctionalCore]
+[Ward.FunctionalCore]
 internal sealed record ProjectFacts(
     EquatableArray<string> Sdks,
     EquatableArray<(string Name, string Value)> Properties,
     EquatableArray<string> PackageIncludes);
 
-[Fprog.FunctionalCore]
+[Ward.FunctionalCore]
 internal static class TestProjectRules {
     private static readonly ImmutableHashSet<string> s_frameworkPackages = ImmutableHashSet.Create(
         StringComparer.OrdinalIgnoreCase,

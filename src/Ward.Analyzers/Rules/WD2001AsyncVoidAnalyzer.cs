@@ -1,3 +1,5 @@
+using Ward.Functional;
+
 namespace Ward.Rules;
 
 /// <summary>`async void` outside an event handler where `Task` compiles: methods (AL1300) and, new in Ward,
@@ -16,6 +18,10 @@ public sealed class WD2001AsyncVoidAnalyzer : WardAnalyzer {
         });
 
     private static void AnalyzeLambda(OperationAnalysisContext context, INamedTypeSymbol? eventArgs) {
+        if (CoreScope.IsInCore(context.ContainingSymbol)) {
+            return;
+        }
+
         var lambda = (IAnonymousFunctionOperation)context.Operation;
         if (!lambda.Symbol.IsAsync || !lambda.Symbol.ReturnsVoid || AsyncVoid.IsEventHandler(lambda.Symbol, eventArgs) ||
             lambda.Syntax is not AnonymousFunctionExpressionSyntax syntax) {
@@ -29,6 +35,10 @@ public sealed class WD2001AsyncVoidAnalyzer : WardAnalyzer {
     }
 
     private static void Analyze(SyntaxNodeAnalysisContext context, INamedTypeSymbol? eventArgs, INamedTypeSymbol? taskType) {
+        if (CoreScope.IsInCore(context.ContainingSymbol)) {
+            return;
+        }
+
         var method = (MethodDeclarationSyntax)context.Node;
         // A method without a name yet is one being typed.
         if (!method.Identifier.IsMissing && AsyncVoid.Classify(method, context.SemanticModel, eventArgs, taskType, context.CancellationToken) is { RequiredBy: null } found) {

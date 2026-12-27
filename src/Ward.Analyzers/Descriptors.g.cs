@@ -219,11 +219,11 @@ internal static class Descriptors {
     internal static readonly DiagnosticDescriptor WD7002 = new(
         id: "WD7002",
         title: "Give each case of a union a label in a switch statement",
-        messageFormat: "This switch does nothing for {1} of '{0}', and the compiler checks only switch expressions; add a label for each (ward explain WD7002)",
+        messageFormat: "This switch does nothing for {1} of '{0}', and the compiler checks only switch expressions; add an unguarded label for each{2} (ward explain WD7002)",
         category: "Unions",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A `switch` statement over a C# 15 `union` or `closed` class with a case that no label ever takes, and without a label that takes all the rest. Fix: Add a `case` label for each case the message lists, with what the code should do for it.",
+        description: "A `switch` statement over a C# 15 `union`, `closed` class, constrained type parameter or upcast union with a case that no unguarded label handles, and without a label that takes all the rest. Fix: Add an unguarded `case` label for each case the message lists, with what the code should do for it.",
         helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD7002.md");
 
     /// <summary>WD7003: Create a union from one of its cases.</summary>
@@ -234,8 +234,273 @@ internal static class Descriptors {
         category: "Unions",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "`default`, `default(Pet)`, `new Pet()` and `new()` where the type is a C# 15 `union`, also as the default value of a parameter. Fix: For \"nothing\", make the type nullable (`Pet?`) and use `null`, in a conditional `(Pet?)null`; the compiler then asks each switch for a `null` arm.",
+        description: "`default`, `default(Pet)`, `new Pet()` and `new()` where the type is a C# 15 `union` or custom `[Union]` struct with an auto-property `Value`, also as the default value of a parameter. Fix: For \"nothing\", make the type nullable (`Pet?`) and use `null`, in a conditional `(Pet?)null`; the compiler then asks each switch for a `null` arm.",
         helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD7003.md");
+
+    /// <summary>WD7004: Declare a closed class case sealed or closed.</summary>
+    internal static readonly DiagnosticDescriptor WD7004 = new(
+        id: "WD7004",
+        title: "Declare a closed class case sealed or closed",
+        messageFormat: "Declare case '{0}' of '{1}' sealed or closed (ward explain WD7004)",
+        category: "Unions",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "A direct subtype of a C# 15 `closed` class or record that carries neither `sealed` nor `closed`. Fix: Add `sealed` to a leaf case.",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD7004.md");
+
+    /// <summary>WD7005: Match union cases in a switch.</summary>
+    internal static readonly DiagnosticDescriptor WD7005 = new(
+        id: "WD7005",
+        title: "Match union cases in a switch",
+        messageFormat: "Pick the case of '{0}' in a switch that names every case instead of testing for one with 'is' or 'as' (ward explain WD7005)",
+        category: "Unions",
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "An `is` expression whose pattern names a type, or an `as` expression, applied to a C# 15 `union` or `closed` class outside a `switch`. Fix: Replace the `is` or `as` test with a `switch` expression or `switch` statement that handles every case of the union.",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD7005.md");
+
+    /// <summary>WD8101: Return a value in place of void in the functional core.</summary>
+    internal static readonly DiagnosticDescriptor WD8101 = new(
+        id: "WD8101",
+        title: "Return a value in place of void in the functional core",
+        messageFormat: "'{0}' has a void result; return what it computes instead: the new state as a 'with' copy or a new record, a result value for an outcome that can fail, or a Func delegate in place of an Action delegate (ward explain WD8101)",
+        category: "Functional",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Inside `[Ward.FunctionalCore]`, a `void` method, operator, local function, delegate declaration, `Action`-style delegate type, or lambda becoming a `void` delegate. Fix: Return the computed value or updated immutable state instead of `void`.",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD8101.md");
+
+    /// <summary>WD8102: Take every input of the functional core as an argument.</summary>
+    internal static readonly DiagnosticDescriptor WD8102 = new(
+        id: "WD8102",
+        title: "Take every input of the functional core as an argument",
+        messageFormat: "'{0}' depends on {1}, which no argument carries; instead: {2} (ward explain WD8102)",
+        category: "Functional",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Inside `[Ward.FunctionalCore]`, reads of hidden inputs (clock, timezone, culture, random, platform constants, process-wide state, non-deterministic `GetHashCode`, or hash-ordered collection iteration order). Fix: Pass the value (timestamp, seed, culture, comparer) in as a parameter from the imperative shell.",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD8102.md");
+
+    /// <summary>WD8103: Return every output as part of the result in the functional core.</summary>
+    internal static readonly DiagnosticDescriptor WD8103 = new(
+        id: "WD8103",
+        title: "Return every output as part of the result in the functional core",
+        messageFormat: "Return the value that parameter '{0}' carries as part of the result instead: Ward.Option<T> or Ward.Result<T, TError> (via <WardTypes>true</WardTypes>) for a value that can be missing or fail, otherwise a record or a tuple of the values; for input, take a plain or 'in' parameter (ward explain WD8103)",
+        category: "Functional",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Inside `[Ward.FunctionalCore]`, a `ref` or `out` parameter on any member. Fix: Return the outputs as a record, a tuple, `Ward.Option<T>` or `Ward.Result<T, TError>`.",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD8103.md");
+
+    /// <summary>WD8104: Return a changed copy instead of writing through a parameter.</summary>
+    internal static readonly DiagnosticDescriptor WD8104 = new(
+        id: "WD8104",
+        title: "Return a changed copy instead of writing through a parameter",
+        messageFormat: "Leave the data reached from parameter '{0}' unchanged and return a changed copy instead: a 'with' expression for a record, a new immutable collection for elements; change the return type to include the updated state alongside any computed result instead of discarding the update (ward explain WD8104)",
+        category: "Functional",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Inside `[Ward.FunctionalCore]`, assignments, mutating calls or `ref`/`out` writes targeting memory reached from a parameter. Fix: Take an immutable type (`ImmutableArray<T>`, record) and return the changed copy instead of mutating the argument.",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD8104.md");
+
+    /// <summary>WD8105: Keep state as constructed and return a new instance.</summary>
+    internal static readonly DiagnosticDescriptor WD8105 = new(
+        id: "WD8105",
+        title: "Keep state as constructed and return a new instance",
+        messageFormat: "Keep the state held in '{0}' as constructed and return a new instance with the changed value instead (ward explain WD8105)",
+        category: "Functional",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Inside `[Ward.FunctionalCore]`, mutations of fields, collections reached from fields, event subscriptions, `this = ...` outside struct constructors, or `field` writes outside `init`. Fix: Return a new instance (or `this with { ... }`) instead of mutating `this` or a field.",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD8105.md");
+
+    /// <summary>WD8106: Pass the culture or comparer explicitly.</summary>
+    internal static readonly DiagnosticDescriptor WD8106 = new(
+        id: "WD8106",
+        title: "Pass the culture or comparer explicitly",
+        messageFormat: "Format and parse with CultureInfo.InvariantCulture or a supplied culture, compare text with StringComparison.Ordinal, and sort text with StringComparer.Ordinal or a supplied comparer (ward explain WD8106)",
+        category: "Functional",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Inside `[Ward.FunctionalCore]`, culture-dependent formatting, parsing, string comparison, string sorting, `orderby` on strings, span binary search on strings, or sorted collections of strings without an explicit comparer. Fix: Pass `CultureInfo.InvariantCulture` (or a culture parameter) when formatting or parsing.",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD8106.md");
+
+    /// <summary>WD8107: Use spans in place of pointers and unsafe code in the functional core.</summary>
+    internal static readonly DiagnosticDescriptor WD8107 = new(
+        id: "WD8107",
+        title: "Use spans in place of pointers and unsafe code in the functional core",
+        messageFormat: "Use Span<T>, ReadOnlySpan<T> or Memory<T> in place of pointers and unsafe code, and keep interop in the shell (ward explain WD8107)",
+        category: "Functional",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Inside `[Ward.FunctionalCore]`, pointer types, function pointers, `&` address-of, `fixed`, `unsafe` modifiers/blocks, and `unsafe(...)` expressions. Fix: Use `ReadOnlySpan<T>` / `Span<T>` instead of pointers and `unsafe`.",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD8107.md");
+
+    /// <summary>WD8201: Keep fields and primary-constructor parameters immutable in the functional core.</summary>
+    internal static readonly DiagnosticDescriptor WD8201 = new(
+        id: "WD8201",
+        title: "Keep fields and primary-constructor parameters immutable in the functional core",
+        messageFormat: "Keep '{0}' immutable: declare a field readonly or const, leave a primary-constructor parameter unassigned, and return a new instance with the changed value (ward explain WD8201)",
+        category: "Functional",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Inside `[Ward.FunctionalCore]`, a non-`readonly` non-`const` field or a primary-constructor parameter that is mutated in a member body. Fix: Mark the field `readonly` or `const`.",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD8201.md");
+
+    /// <summary>WD8202: Use init or get-only properties in the functional core.</summary>
+    internal static readonly DiagnosticDescriptor WD8202 = new(
+        id: "WD8202",
+        title: "Use init or get-only properties in the functional core",
+        messageFormat: "Replace 'set' with 'init', or remove it for a get-only property, and produce a changed copy with a 'with' expression (ward explain WD8202)",
+        category: "Functional",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Inside `[Ward.FunctionalCore]`, any property with a `set` accessor. Fix: Replace `set;` with `init;`, or remove `set;` for a get-only property.",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD8202.md");
+
+    /// <summary>WD8203: Hold immutable collections in the functional core.</summary>
+    internal static readonly DiagnosticDescriptor WD8203 = new(
+        id: "WD8203",
+        title: "Hold immutable collections in the functional core",
+        messageFormat: "Hold an immutable collection instead: ImmutableArray<T>, ImmutableList<T>, ImmutableDictionary<TKey, TValue> or a frozen collection, sorted with an explicit comparer when its order leaves the collection, and string in place of StringBuilder (ward explain WD8203)",
+        category: "Functional",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Inside `[Ward.FunctionalCore]`, a field or property typed as an array, `StringBuilder`, `Memory<T>`, `ArraySegment<T>`, any `System.Collections(.Generic/.ObjectModel)` type, or an immutable collection `Builder`. Fix: Use `ImmutableArray<T>`, `Ward.EquatableArray<T>`, `ImmutableDictionary<K, V>`, `FrozenDictionary<K, V>`, or `string`.",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD8203.md");
+
+    /// <summary>WD8301: Return failures as values in the functional core.</summary>
+    internal static readonly DiagnosticDescriptor WD8301 = new(
+        id: "WD8301",
+        title: "Return failures as values in the functional core",
+        messageFormat: "Return the failure as a value instead of throwing: Ward.Result<T, TError> or Ward.Option<T> (via <WardTypes>true</WardTypes>), or an error case of a union of your own that the caller matches (ward explain WD8301)",
+        category: "Functional",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Inside `[Ward.FunctionalCore]`, `throw` statements, `throw` expressions, exception `Throw...` helpers, and calls to `[DoesNotReturn]` members. Fix: Return `Ward.Result<T, TError>`, `Ward.Option<T>`, or a domain union carrying the failure case.",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD8301.md");
+
+    /// <summary>WD8302: Use total operations in the functional core.</summary>
+    internal static readonly DiagnosticDescriptor WD8302 = new(
+        id: "WD8302",
+        title: "Use total operations in the functional core",
+        messageFormat: "'{0}' fails for some inputs; instead of '{0}': {1}; return the failure as Ward.Option<T> or Ward.Result<T, TError> (via <WardTypes>true</WardTypes>) rather than a stand-in value, and fail the whole result when a batch fails on any bad element (ward explain WD8302)",
+        category: "Functional",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Inside `[Ward.FunctionalCore]`, partial operations whose preconditions are not proven by a dominating guard: integer division/remainder, unchecked indexers, `First`/`Single`, `Parse`, dictionary `[]`, downcasts, covariant array stores, and partial framework members in `MemberTable.tsv`. Fix: Guard the precondition before the call (e.g. `if (b == 0)` or `TryGetValue` / `TryParse`) and return `Option<T>` or `Result<T, TError>`.",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD8302.md");
+
+    /// <summary>WD8303: Represent missing results explicitly in the functional core.</summary>
+    internal static readonly DiagnosticDescriptor WD8303 = new(
+        id: "WD8303",
+        title: "Represent missing results explicitly in the functional core",
+        messageFormat: "Represent a missing result explicitly: return Ward.Option<T> or Ward.Result<T, TError> (via <WardTypes>true</WardTypes>), or a union of your own with an empty case, and test a value instead of asserting it with '!' (ward explain WD8303)",
+        category: "Functional",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Inside `[Ward.FunctionalCore]`, returning `null` or nullable `default`, writing `T?` in a return type, or using the null-forgiving operator `!`. Fix: Return `Ward.Option<T>` (or `Ward.Result<T, TError>` / a domain union) instead of `T?` and `null`.",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD8303.md");
+
+    /// <summary>WD8304: Create an empty ImmutableArray&lt;T&gt; with [] or ImmutableArray&lt;T&gt;.Empty.</summary>
+    internal static readonly DiagnosticDescriptor WD8304 = new(
+        id: "WD8304",
+        title: "Create an empty ImmutableArray<T> with [] or ImmutableArray<T>.Empty",
+        messageFormat: "The default ImmutableArray<{0}> wraps no array, so Length, the indexer and a list pattern throw NullReferenceException; write [] or ImmutableArray<{0}>.Empty, and test a value from outside the core with IsDefault or IsDefaultOrEmpty (ward explain WD8304)",
+        category: "Functional",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Inside `[Ward.FunctionalCore]`, `default`, `default(ImmutableArray<T>)`, `new ImmutableArray<T>()`, or target-typed `new()` for `ImmutableArray<T>`. Fix: Write `[]` or `ImmutableArray<T>.Empty` instead of `default` or `new()`.",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD8304.md");
+
+    /// <summary>WD8401: Declare a core class sealed, static or closed.</summary>
+    internal static readonly DiagnosticDescriptor WD8401 = new(
+        id: "WD8401",
+        title: "Declare a core class sealed, static or closed",
+        messageFormat: "Declare '{0}' sealed or static, or closed when its subtypes are the cases of a union (ward explain WD8401)",
+        category: "Functional",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Inside `[Ward.FunctionalCore]`, a class or record that carries neither `sealed`, `static` nor `closed`. Fix: Add `sealed` (or `static` for utility classes, or `closed` for union hierarchies).",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD8401.md");
+
+    /// <summary>WD8405: Return a union instead of a flag tuple.</summary>
+    internal static readonly DiagnosticDescriptor WD8405 = new(
+        id: "WD8405",
+        title: "Return a union instead of a flag tuple",
+        messageFormat: "Return Ward.Option<T> or Ward.Result<T, TError> (via <WardTypes>true</WardTypes>) or a union of your own in place of '{0}', because a flag tuple lets the caller read the value without reading the flag; a bool that is data of its own goes into a record (ward explain WD8405)",
+        category: "Functional",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Inside `[Ward.FunctionalCore]`, a tuple containing a `bool` alongside another type in a return type, property, delegate, or positional record property. Fix: Return `Ward.Option<T>`, `Ward.Result<T, TError>`, or a domain union.",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD8405.md");
+
+    /// <summary>WD8601: Work through the static type instead of testing the runtime type.</summary>
+    internal static readonly DiagnosticDescriptor WD8601 = new(
+        id: "WD8601",
+        title: "Work through the static type instead of testing the runtime type",
+        messageFormat: "Work through the static type instead of testing the runtime type: add a constraint and call its member, take a function parameter, or model the alternatives as a union (ward explain WD8601)",
+        category: "Functional",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Inside `[Ward.FunctionalCore]`, `is`/`as`/switch type tests, downcasts or `GetType()` on `object`, `dynamic` or type parameters, `typeof(T)` of a type parameter, and any written `dynamic`. Fix: Model the finite set of alternatives as a `union` or `closed` class, or constrain the generic type parameter.",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD8601.md");
+
+    /// <summary>WD8701: Capture a variable that is assigned once, or pass the value in.</summary>
+    internal static readonly DiagnosticDescriptor WD8701 = new(
+        id: "WD8701",
+        title: "Capture a variable that is assigned once, or pass the value in",
+        messageFormat: "The closure captures '{0}', which is assigned after its declaration; capture a local that is assigned once instead, or pass the value to the closure as a parameter (ward explain WD8701)",
+        category: "Functional",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Inside `[Ward.FunctionalCore]`, a lambda, anonymous method or local function that captures a variable reassigned anywhere after declaration. Fix: Capture a local assigned once, or pass the value as a parameter to the closure.",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD8701.md");
+
+    /// <summary>WD8801: Keep Shell types and locks outside the functional core.</summary>
+    internal static readonly DiagnosticDescriptor WD8801 = new(
+        id: "WD8801",
+        title: "Keep Shell types and locks outside the functional core",
+        messageFormat: "'{0}' is outside the functional core; mark it [Ward.FunctionalCore] if '{0}' is a pure type of your own, list a trusted third-party library in ward_pure_apis, and otherwise keep this member and its type in the core and take the result of '{0}' as a parameter, or return a value that describes the effect for the shell to run (ward explain WD8801)",
+        category: "Functional",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Inside `[Ward.FunctionalCore]`, references to non-core/Shell types (I/O, HTTP, DI, reflection, concurrency primitives, unmarked project types) and `lock` statements. Fix: Move I/O, locking and shell calls to the imperative shell and pass plain values into the core.",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD8801.md");
+
+    /// <summary>WD8802: Keep asynchronous work outside the functional core.</summary>
+    internal static readonly DiagnosticDescriptor WD8802 = new(
+        id: "WD8802",
+        title: "Keep asynchronous work outside the functional core",
+        messageFormat: "'{0}' is asynchronous; await it in the shell and pass the plain result to the core, or return a value that describes the work for the shell to run (ward explain WD8802)",
+        category: "Functional",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Inside `[Ward.FunctionalCore]`, references to `Task`, `ValueTask`, `IAsyncEnumerable<T>`, `IAsyncDisposable`, awaiters, and `async` lambdas or methods. Fix: Await the asynchronous work in the shell and pass the plain value into the core.",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD8802.md");
+
+    /// <summary>WD8803: Keep implementations of core types in the functional core.</summary>
+    internal static readonly DiagnosticDescriptor WD8803 = new(
+        id: "WD8803",
+        title: "Keep implementations of core types in the functional core",
+        messageFormat: "Keep the implementation of '{0}' in the core or use composition in the shell (ward explain WD8803)",
+        category: "Functional",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "A type outside `[Ward.FunctionalCore]` that derives from a `[Ward.FunctionalCore]` class or implements a `[Ward.FunctionalCore]` interface. Fix: Mark the implementing type `[Ward.FunctionalCore]` if it is pure, or use composition in the shell instead of inheritance.",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD8803.md");
+
+    /// <summary>WD8901: Switch rules off in .editorconfig, not in the source of the functional core.</summary>
+    internal static readonly DiagnosticDescriptor WD8901 = new(
+        id: "WD8901",
+        title: "Switch rules off in .editorconfig, not in the source of the functional core",
+        messageFormat: "{0} switches off {1} in the functional core; {2} (ward explain WD8901)",
+        category: "Functional",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Inside `[Ward.FunctionalCore]`, `#pragma warning disable` naming a `WD` rule or no rule, `[SuppressMessage]`/`[UnconditionalSuppressMessage]` for a `WD` rule, `[GeneratedCode]`, `<auto-generated>` headers, and generated file names covering core declarations. Fix: Remove the suppression or generated-code mark and fix the core code as the reported rule says.",
+        helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD8901.md",
+        customTags: WellKnownDiagnosticTags.NotConfigurable);
 
     /// <summary>WD0000: not a rule; `ward check` reads it to tell a clean build from one where Ward did not run.</summary>
     internal static readonly DiagnosticDescriptor WD0000 = new(

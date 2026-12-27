@@ -30,15 +30,19 @@ jobs:
         with:
           global-json-file: global.json
       - run: dotnet build Ward.slnx -c Release -p:TreatWarningsAsErrors=true
+      - name: Member table matches pinned SDK
+        run: python3 -B scripts/member_table.py
       - name: Generated files match the catalog
         run: dotnet run --project src/Ward.Cli -c Release --no-build -- gen --check
-      - name: Core purity and FP0901 guard
+      - name: Core purity and WD8901 guard
         run: |
           dotnet tool restore
           dotnet tool run ref -- effects artifacts/bin/Ward.Cli/release/ward.dll --type 'Ward.Cli.Core.*' --pure
           dotnet tool run ref -- effects artifacts/bin/Ward.Analyzers/release/Ward.Analyzers.dll --pure \
             --type 'Ward.SyntaxFacts' --type 'Ward.AsyncVoid' --type 'Ward.SqlHoles' \
             --type 'Ward.ImmutableCollections' --type 'Ward.UnionCases' --type 'Ward.Descriptors'
-          ! git grep -n '"FP0901' -- '*.cs'
+          dotnet tool run ref -- check src/Ward.Analyzers/Ward.Analyzers.csproj --forbid-package 'Microsoft.CodeAnalysis.Workspaces*'
+          dotnet tool run ref -- reflection artifacts/bin/Ward.Analyzers/release/Ward.Analyzers.dll --fail-on-findings
+          ! git grep -n -E 'SuppressMessage\([^)]*"WD8901|pragma warning disable[^\n]*WD8901' -- 'src/'
       - name: Tests
         run: dotnet test --solution Ward.slnx -c Release --no-build

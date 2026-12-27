@@ -1,3 +1,5 @@
+using Ward.Functional;
+
 namespace Ward.Rules;
 
 /// <summary>`#pragma warning disable` without a comment, `[SuppressMessage]` without Justification. New in Ward.</summary>
@@ -32,10 +34,21 @@ public sealed class WD4002SuppressionWithoutReasonAnalyzer : WardAnalyzer {
                 continue;
             }
 
-            if (pragma.ErrorCodes.Count > 0) {
+            if (pragma.ErrorCodes.Count == 0) {
+                if (CoreScope.HasAnyCoreInCompilation(context.SemanticModel.Compilation) &&
+                    IsInCoreScope(context.SemanticModel, pragma, context.CancellationToken)) {
+                    continue;
+                }
+            } else {
+                var allHandledByCore = CoreScope.HasAnyCoreInCompilation(context.SemanticModel.Compilation) &&
+                                       IsInCoreScope(context.SemanticModel, pragma, context.CancellationToken);
                 var allExperimental = true;
                 foreach (var code in pragma.ErrorCodes) {
                     var id = code.ToString();
+                    if (!WD8901SourceSuppressionAnalyzer.IsRuleId(id)) {
+                        allHandledByCore = false;
+                    }
+
                     if (id.IndexOf("EXP", StringComparison.Ordinal) >= 0) {
                         continue;
                     }
@@ -45,11 +58,10 @@ public sealed class WD4002SuppressionWithoutReasonAnalyzer : WardAnalyzer {
                         : ExperimentalIdsUsed(root, context.SemanticModel, experimentalAttribute, context.CancellationToken);
                     if (!used.Contains(id)) {
                         allExperimental = false;
-                        break;
                     }
                 }
 
-                if (allExperimental) {
+                if (allExperimental || allHandledByCore) {
                     continue;
                 }
             }
@@ -175,6 +187,20 @@ public sealed class WD4002SuppressionWithoutReasonAnalyzer : WardAnalyzer {
             }
         }
 
+        if (WD8901SourceSuppressionAnalyzer.IsRuleId(checkId) && CoreScope.IsInCore(context.ContainingSymbol)) {
+            return;
+        }
+
         context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD4002, attribute.GetLocation(), checkId));
+    }
+
+    private static bool IsInCoreScope(SemanticModel model, PragmaWarningDirectiveTriviaSyntax pragma, CancellationToken cancellationToken) {
+        if (CoreScope.IsInCore(model.GetEnclosingSymbol(pragma.SpanStart, cancellationToken))) {
+            return true;
+        }
+
+        var nextToken = pragma.ParentTrivia.Token;
+        return !nextToken.IsKind(SyntaxKind.EndOfFileToken) &&
+               CoreScope.IsInCore(model.GetEnclosingSymbol(nextToken.SpanStart, cancellationToken));
     }
 }

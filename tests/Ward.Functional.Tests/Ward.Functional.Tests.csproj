@@ -1,0 +1,26 @@
+<Project Sdk="MSTest.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <MSTestAnalysisMode>Recommended</MSTestAnalysisMode>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>Ward.Functional.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Basic.Reference.Assemblies.Net110" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Analyzer.Testing" />
+    <!-- Explicit, or the testing library resolves Roslyn 1.0.1 and the test host does not compile.
+         Keep equal to the analyzer's Microsoft.CodeAnalysis.CSharp version. -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Ward.Analyzers/Ward.Analyzers.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="../../src/Ward.Analyzers/buildTransitive/sources/WardTypes.cs" LogicalName="WardTypes.cs" />
+    <EmbeddedResource Include="../../src/Ward.Analyzers/Functional/MemberTable.tsv" LogicalName="MemberTable.tsv" />
+  </ItemGroup>
+</Project>

@@ -1,19 +1,42 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
-using Fprog;
+using Ward;
 
 namespace Ward.Cli.Core;
 
-[Fprog.FunctionalCore]
+[Ward.FunctionalCore]
 internal sealed record GenerationPlan(
     ImmutableSortedDictionary<string, string> FilesToWrite,
     EquatableArray<string> FilesToDelete,
     string Output,
     string Error,
-    int ExitCode);
+    int ExitCode) {
+    public bool Equals(GenerationPlan? other) =>
+        other is not null &&
+        FilesToWrite.Count == other.FilesToWrite.Count &&
+        FilesToWrite.SequenceEqual(other.FilesToWrite) &&
+        FilesToDelete.Equals(other.FilesToDelete) &&
+        Output == other.Output &&
+        Error == other.Error &&
+        ExitCode == other.ExitCode;
 
-[Fprog.FunctionalCore]
+    public override int GetHashCode() {
+        var hash = new HashCode();
+        foreach (var (path, content) in FilesToWrite) {
+            hash.Add(path, StringComparer.Ordinal);
+            hash.Add(content, StringComparer.Ordinal);
+        }
+
+        hash.Add(FilesToDelete);
+        hash.Add(Output, StringComparer.Ordinal);
+        hash.Add(Error, StringComparer.Ordinal);
+        hash.Add(ExitCode);
+        return hash.ToHashCode();
+    }
+}
+
+[Ward.FunctionalCore]
 internal static class GeneratorCore {
     public static ImmutableSortedDictionary<string, string> CatalogFiles() {
         var files = ImmutableSortedDictionary.CreateBuilder<string, string>(StringComparer.Ordinal);
@@ -120,7 +143,12 @@ internal static class GeneratorCore {
             text.Append(string.Create(CultureInfo.InvariantCulture, $"        defaultSeverity: DiagnosticSeverity.{levelName},\n"));
             text.Append("        isEnabledByDefault: true,\n");
             text.Append(string.Create(CultureInfo.InvariantCulture, $"        description: {Literal(description)},\n"));
-            text.Append(string.Create(CultureInfo.InvariantCulture, $"        helpLinkUri: {Literal(Catalog.HelpLink(rule.Id))});\n\n"));
+            if (rule.NotConfigurable) {
+                text.Append(string.Create(CultureInfo.InvariantCulture, $"        helpLinkUri: {Literal(Catalog.HelpLink(rule.Id))},\n"));
+                text.Append("        customTags: WellKnownDiagnosticTags.NotConfigurable);\n\n");
+            } else {
+                text.Append(string.Create(CultureInfo.InvariantCulture, $"        helpLinkUri: {Literal(Catalog.HelpLink(rule.Id))});\n\n"));
+            }
         }
 
         text.Append("    /// <summary>WD0000: not a rule; `ward check` reads it to tell a clean build from one where Ward did not run.</summary>\n");
@@ -152,7 +180,11 @@ internal static class GeneratorCore {
         text.Append("\n**Fix.**\n\n");
         text.Append(Text.FormatFixSteps(rule, ""));
         text.Append(string.Create(CultureInfo.InvariantCulture, $"\n**Leave alone.** {rule.Silent}\n\n"));
-        text.Append(string.Create(CultureInfo.InvariantCulture, $"Off for a project: `dotnet_diagnostic.{rule.Id}.severity = none` in `.editorconfig`, with a comment that says why.\n"));
+        if (rule.NotConfigurable) {
+            text.Append("This rule is tagged `NotConfigurable`: `.editorconfig`, `<NoWarn>` and `#pragma` leave its findings in place.\n");
+        } else {
+            text.Append(string.Create(CultureInfo.InvariantCulture, $"Off for a project: `dotnet_diagnostic.{rule.Id}.severity = none` in `.editorconfig`, with a comment that says why.\n"));
+        }
         return text.ToString();
     }
 
@@ -179,8 +211,10 @@ internal static class GeneratorCore {
     }
 
     private static string EditorConfig() {
-        var sections = Catalog.Rules.Select(static rule =>
-            $"# {rule.Id} {rule.Title}. Fix: {Plain(Text.FirstFix(rule))}\ndotnet_diagnostic.{rule.Id}.severity = {Text.Level(rule.Level)}");
+        var sections = Catalog.Rules
+            .Where(static rule => !rule.NotConfigurable)
+            .Select(static rule =>
+                $"# {rule.Id} {rule.Title}. Fix: {Plain(Text.FirstFix(rule))}\ndotnet_diagnostic.{rule.Id}.severity = {Text.Level(rule.Level)}");
         return "# Ward rules at their default severity. Written by `ward gen` from src/Ward.Cli/Catalog.cs.\n"
             + "# Copy a key into a repository's .editorconfig to change it there, with a comment that says why.\n"
             + "is_global = true\n\n"

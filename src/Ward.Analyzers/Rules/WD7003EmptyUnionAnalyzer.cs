@@ -18,15 +18,76 @@ public sealed class WD7003EmptyUnionAnalyzer : WardAnalyzer {
         var value = context.Operation;
         if (value.IsImplicit ||
             value is IObjectCreationOperation and not
-                { Constructor: { IsImplicitlyDeclared: true, Parameters.Length: 0 }, Initializer: null or { Initializers.IsEmpty: true } } ||
+                { Constructor: { IsImplicitlyDeclared: true, Parameters.Length: 0 } } ||
+            AssignsValue(value) ||
             TargetUnion(value) is not { } union ||
-            !UnionCases.IsDeclaredAsUnion(union, context.CancellationToken) ||
+            !(UnionCases.IsDeclaredAsUnion(union, context.CancellationToken) || HasAutoValue(union, context.CancellationToken)) ||
             HasNullCase(union) ||
             IsUnusedOutput(value)) {
             return;
         }
 
         context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7003, value.Syntax.GetLocation(), UnionCases.Spell(union, value)));
+    }
+
+    // With an object initializer that assigns Value, the author states what the union holds.
+    private static bool AssignsValue(IOperation operation) {
+        if (operation is not IObjectCreationOperation { Initializer: { } initializer }) {
+            return false;
+        }
+
+        foreach (var member in initializer.Initializers) {
+            if (member is ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property.Name: "Value" } }) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Covers hand-written [Union] structs whose `Value` is an auto-property (leaving `default` empty), while
+    // exempting custom [Union] structs with a computed `Value` getter (such as Ward.Option<T>, where `default` is None).
+    private static bool HasAutoValue(INamedTypeSymbol union, CancellationToken cancellationToken) {
+        IPropertySymbol? value = null;
+        foreach (var member in union.GetMembers("Value")) {
+            if (member is IPropertySymbol { IsStatic: false, Type.SpecialType: SpecialType.System_Object } property) {
+                value = property;
+                break;
+            }
+        }
+
+        if (value?.GetMethod is not { } accessor) {
+            return false;
+        }
+
+        if (union.DeclaringSyntaxReferences.IsEmpty) {
+            return UnionCases.HasCompilerGeneratedAttribute(accessor);
+        }
+
+        var hasBackingField = false;
+        foreach (var member in union.GetMembers()) {
+            if (member is IFieldSymbol { AssociatedSymbol: IPropertySymbol { Name: "Value" } }) {
+                hasBackingField = true;
+                break;
+            }
+        }
+
+        if (!hasBackingField) {
+            return false;
+        }
+
+        var getter = accessor.PartialImplementationPart ?? accessor;
+        if (getter.IsImplicitlyDeclared) {
+            return true;
+        }
+
+        foreach (var reference in getter.DeclaringSyntaxReferences) {
+            if (reference.GetSyntax(cancellationToken) is AccessorDeclarationSyntax { Body: null, ExpressionBody: null }) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static INamedTypeSymbol? TargetUnion(IOperation value) {
@@ -72,8 +133,6 @@ public sealed class WD7003EmptyUnionAnalyzer : WardAnalyzer {
     }
 
     // `union Reading(double, string?)` or `union Reading(double, int?)`: null is one of its cases, and the compiler asks each switch for it.
-    // Note: Roslyn's `UnionCaseTypes` drops `NullableAnnotation` on reference cases like `string?`, whereas the compiler-generated
-    // 1-parameter case constructors preserve it; filtering out user-written constructors prevents extra ctors from masking empty unions.
     private static bool HasNullCase(INamedTypeSymbol union) {
         foreach (var constructor in union.InstanceConstructors) {
             if (constructor.Parameters.Length == 1 &&

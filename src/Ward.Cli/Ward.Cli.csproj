@@ -10,11 +10,15 @@
     <Description>`ward`: the rules of the ANcpLua.Ward analyzers for coding agents. `ward brief` before writing code, `dotnet build | ward why` after it, `ward explain WD2002` for one rule.</Description>
     <PackageTags>analyzers;roslyn;agents;claude;cli</PackageTags>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <DefineConstants>$(DefineConstants);FPROG_TYPES</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="ANcpLua.Fprog.Analyzers" PrivateAssets="all" />
+    <!-- Dogfood Ward.Analyzers directly from source (including WardAttributes.cs and WardTypes.cs). -->
+    <ProjectReference Include="../Ward.Analyzers/Ward.Analyzers.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" />
+    <Compile Include="../Ward.Analyzers/buildTransitive/sources/WardAttributes.cs" Link="Ward/WardAttributes.cs" />
+    <Compile Include="../Ward.Analyzers/buildTransitive/sources/WardTypes.cs" Link="Ward/WardTypes.cs" />
   </ItemGroup>
 
   <ItemGroup>

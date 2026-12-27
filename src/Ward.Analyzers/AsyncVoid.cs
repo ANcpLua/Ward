@@ -199,7 +199,12 @@ internal static class AsyncVoid {
 
             var targetParam = overload.Parameters[ordinal];
             var arg = pair.Value;
-            if (arg.Syntax is ArgumentSyntax { NameColon.Name.Identifier.ValueText: var namedArg } &&
+            var argNode = arg.Syntax;
+            while (argNode is not ArgumentSyntax && argNode.Parent is ExpressionSyntax or ArgumentSyntax) {
+                argNode = argNode.Parent;
+            }
+
+            if (argNode is ArgumentSyntax { NameColon.Name.Identifier.ValueText: var namedArg } &&
                 namedArg != targetParam.Name) {
                 return false;
             }

@@ -25,6 +25,30 @@
 | [WD7001](rules/WD7001.md) | warning | Name the cases of a union instead of catching them all | new |
 | [WD7002](rules/WD7002.md) | warning | Give each case of a union a label in a switch statement | new |
 | [WD7003](rules/WD7003.md) | warning | Create a union from one of its cases | new |
+| [WD7004](rules/WD7004.md) | warning | Declare a closed class case sealed or closed | new |
+| [WD7005](rules/WD7005.md) | warning | Match union cases in a switch | new |
+| [WD8101](rules/WD8101.md) | error | Return a value in place of void in the functional core | new |
+| [WD8102](rules/WD8102.md) | error | Take every input of the functional core as an argument | new |
+| [WD8103](rules/WD8103.md) | error | Return every output as part of the result in the functional core | new |
+| [WD8104](rules/WD8104.md) | error | Return a changed copy instead of writing through a parameter | new |
+| [WD8105](rules/WD8105.md) | error | Keep state as constructed and return a new instance | new |
+| [WD8106](rules/WD8106.md) | error | Pass the culture or comparer explicitly | new |
+| [WD8107](rules/WD8107.md) | error | Use spans in place of pointers and unsafe code in the functional core | new |
+| [WD8201](rules/WD8201.md) | error | Keep fields and primary-constructor parameters immutable in the functional core | new |
+| [WD8202](rules/WD8202.md) | error | Use init or get-only properties in the functional core | new |
+| [WD8203](rules/WD8203.md) | error | Hold immutable collections in the functional core | new |
+| [WD8301](rules/WD8301.md) | error | Return failures as values in the functional core | new |
+| [WD8302](rules/WD8302.md) | error | Use total operations in the functional core | new |
+| [WD8303](rules/WD8303.md) | error | Represent missing results explicitly in the functional core | new |
+| [WD8304](rules/WD8304.md) | error | Create an empty ImmutableArray<T> with [] or ImmutableArray<T>.Empty | new |
+| [WD8401](rules/WD8401.md) | error | Declare a core class sealed, static or closed | new |
+| [WD8405](rules/WD8405.md) | error | Return a union instead of a flag tuple | new |
+| [WD8601](rules/WD8601.md) | error | Work through the static type instead of testing the runtime type | new |
+| [WD8701](rules/WD8701.md) | error | Capture a variable that is assigned once, or pass the value in | new |
+| [WD8801](rules/WD8801.md) | error | Keep Shell types and locks outside the functional core | new |
+| [WD8802](rules/WD8802.md) | error | Keep asynchronous work outside the functional core | new |
+| [WD8803](rules/WD8803.md) | error | Keep implementations of core types in the functional core | new |
+| [WD8901](rules/WD8901.md) | error | Switch rules off in .editorconfig, not in the source of the functional core | new |
 
 ## ANcpLua.Analyzers rules that did not come along
 

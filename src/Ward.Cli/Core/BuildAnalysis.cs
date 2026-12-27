@@ -2,11 +2,11 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
-using Fprog;
+using Ward;
 
 namespace Ward.Cli.Core;
 
-[Fprog.FunctionalCore]
+[Ward.FunctionalCore]
 internal sealed record DiagnosticRecord(
     string Id,
     string Severity,
@@ -18,10 +18,10 @@ internal sealed record DiagnosticRecord(
     int EndColumn,
     Option<string> Project);
 
-[Fprog.FunctionalCore]
+[Ward.FunctionalCore]
 internal sealed record RanRecord(string AssemblyName, int Files, Option<string> Project);
 
-[Fprog.FunctionalCore]
+[Ward.FunctionalCore]
 internal sealed record FindingEntry(
     string RuleId,
     string Severity,
@@ -34,7 +34,7 @@ internal sealed record FindingEntry(
     Option<string> Project,
     bool IsTest);
 
-[Fprog.FunctionalCore]
+[Ward.FunctionalCore]
 internal sealed record RuleGroup(
     string RuleId,
     string Title,
@@ -43,7 +43,7 @@ internal sealed record RuleGroup(
     EquatableArray<string> Fix,
     string LeaveAlone);
 
-[Fprog.FunctionalCore]
+[Ward.FunctionalCore]
 internal sealed record WhyReport(
     string Output,
     int FindingCount,
@@ -52,9 +52,38 @@ internal sealed record WhyReport(
     int SkippedTestCount,
     int UnknownProjectCount,
     EquatableArray<RuleGroup> Rules,
-    ImmutableSortedDictionary<string, int> OtherDiagnostics);
+    ImmutableSortedDictionary<string, int> OtherDiagnostics) {
+    public bool Equals(WhyReport? other) =>
+        other is not null &&
+        Output == other.Output &&
+        FindingCount == other.FindingCount &&
+        SourceCount == other.SourceCount &&
+        TestCount == other.TestCount &&
+        SkippedTestCount == other.SkippedTestCount &&
+        UnknownProjectCount == other.UnknownProjectCount &&
+        Rules.Equals(other.Rules) &&
+        OtherDiagnostics.Count == other.OtherDiagnostics.Count &&
+        OtherDiagnostics.SequenceEqual(other.OtherDiagnostics);
 
-[Fprog.FunctionalCore]
+    public override int GetHashCode() {
+        var hash = new HashCode();
+        hash.Add(Output, StringComparer.Ordinal);
+        hash.Add(FindingCount);
+        hash.Add(SourceCount);
+        hash.Add(TestCount);
+        hash.Add(SkippedTestCount);
+        hash.Add(UnknownProjectCount);
+        hash.Add(Rules);
+        foreach (var (id, count) in OtherDiagnostics) {
+            hash.Add(id, StringComparer.Ordinal);
+            hash.Add(count);
+        }
+
+        return hash.ToHashCode();
+    }
+}
+
+[Ward.FunctionalCore]
 internal sealed record CheckReport(
     string Output,
     string Error,
@@ -66,13 +95,13 @@ internal sealed record CheckReport(
     WhyReport Why,
     EquatableArray<string> BuildErrors);
 
-[Fprog.FunctionalCore]
+[Ward.FunctionalCore]
 internal sealed record WhyOptions(bool ShowHelp, bool SkipTests, bool Json, EquatableArray<string> Lines);
 
-[Fprog.FunctionalCore]
+[Ward.FunctionalCore]
 internal sealed record CheckOptions(bool ShowHelp, bool SkipTests, bool Json, bool HasCustomTargets, EquatableArray<string> BuildArgs);
 
-[Fprog.FunctionalCore]
+[Ward.FunctionalCore]
 internal static partial class BuildAnalysis {
     private sealed record FindingPlace(FindingEntry Entry, string Place);
 

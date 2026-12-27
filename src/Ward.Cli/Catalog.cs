@@ -1,12 +1,12 @@
 using System.Collections.Immutable;
-using Fprog;
+using Ward;
 
 namespace Ward.Cli.Core;
 
-[Fprog.FunctionalCore]
+[Ward.FunctionalCore]
 internal enum Level { Warning, Error }
 
-[Fprog.FunctionalCore]
+[Ward.FunctionalCore]
 internal sealed record Rule(
     string Id,
     string OldId,
@@ -20,12 +20,13 @@ internal sealed record Rule(
     string Bad,
     string Good,
     EquatableArray<string> Fix,
-    string Silent);
+    string Silent,
+    bool NotConfigurable = false);
 
-[Fprog.FunctionalCore]
+[Ward.FunctionalCore]
 internal sealed record Dropped(EquatableArray<string> OldIds, string Reason);
 
-[Fprog.FunctionalCore]
+[Ward.FunctionalCore]
 internal static class Catalog {
     public const string SourceCommit = "ANcpLua/ANcpLua.Analyzers@b457a07";
 
@@ -481,7 +482,7 @@ internal static class Catalog {
                 "Where the message says that other arms take a case in part, write the part that is left, such as `Order { Paid: false }`. If the part is a union itself, name its cases too: `Order { Payment: Cash or Transfer }`.",
                 "If a listed case cannot arrive there, give it an arm of its own that throws `UnreachableException`.",
             ],
-            Silent: "Test projects, which expect one case and need not know the next. An arm with a `when` guard, because the compiler still asks for one that takes the rest. `pet is Cat`, which asks for one case and means one. Not looked at, although a new case can go unnoticed there: a tuple of two unions (`(a, b) switch { ..., _ => ... }`), a union inside a case (`Order { Payment: _ }`), and arms that only together take everything (`{ Paid: true }` and `{ Paid: false }`)."),
+            Silent: "Test projects, which expect one case and need not know the next. An arm with a `when` guard, because the compiler still asks for one that takes the rest. Arms that only together take everything (`{ Paid: true }` and `{ Paid: false }`)."),
         new(
             Id: "WD7002",
             OldId: "",
@@ -489,9 +490,9 @@ internal static class Catalog {
             Category: "Unions",
             Level: Level.Warning,
             Title: "Give each case of a union a label in a switch statement",
-            Message: "This switch does nothing for {1} of '{0}', and the compiler checks only switch expressions; add a label for each",
-            Catches: "A `switch` statement over a C# 15 `union` or `closed` class with a case that no label ever takes, and without a label that takes all the rest.",
-            Why: "The compiler checks a `switch` expression for missing cases and says nothing about a `switch` statement. An agent that adds a case and builds sees a green build while the statement skips the new case.",
+            Message: "This switch does nothing for {1} of '{0}', and the compiler checks only switch expressions; add an unguarded label for each{2}",
+            Catches: "A `switch` statement over a C# 15 `union`, `closed` class, constrained type parameter or upcast union with a case that no unguarded label handles, and without a label that takes all the rest.",
+            Why: "The compiler checks a `switch` expression for missing cases and says nothing about a `switch` statement. An agent that adds a case or guards the only label for a case sees a green build while the statement silently skips unhandled values.",
             Bad: """
                  public union Pet(Cat, Dog);
                  static void Feed(Pet pet) { switch (pet) { case Cat: Fish(); break; } }
@@ -500,10 +501,11 @@ internal static class Catalog {
                   static void Feed(Pet pet) { switch (pet) { case Cat: Fish(); break; case Dog: Meat(); break; } }
                   """,
             Fix: [
-                "Add a `case` label for each case the message lists, with what the code should do for it.",
+                "Add an unguarded `case` label for each case the message lists, with what the code should do for it.",
                 "Where nothing is to do, write that down: `case Dog: break;`.",
+                "If switching behind an upcast to `object` or an interface, switch on the union value itself.",
             ],
-            Silent: "Test projects. A case that some label names, also in part or behind a `when` guard: it was thought of. A label for whatever comes, such as `case { } when stopping:`, names no case. A statement with `default:` or another label that takes everything; WD7001 looks at that one. A `switch` expression, which the compiler checks."),
+            Silent: "Test projects. A statement with `default:` or another label that takes everything; WD7001 looks at that one. A `switch` expression, which the compiler checks."),
         new(
             Id: "WD7003",
             OldId: "",
@@ -512,7 +514,7 @@ internal static class Catalog {
             Level: Level.Warning,
             Title: "Create a union from one of its cases",
             Message: "This '{0}' holds no case, and a switch that names every case throws on it; create it from a case, or use '{0}?' and null for nothing",
-            Catches: "`default`, `default(Pet)`, `new Pet()` and `new()` where the type is a C# 15 `union`, also as the default value of a parameter.",
+            Catches: "`default`, `default(Pet)`, `new Pet()` and `new()` where the type is a C# 15 `union` or custom `[Union]` struct with an auto-property `Value`, also as the default value of a parameter.",
             Why: "`return null` does not compile for a union, so an agent writes `return default` for \"nothing\". That value holds no case. The compiler accepts it, and the first complete `switch` over it throws `SwitchExpressionException`, far from where it was made.",
             Bad: """
                  public union Pet(Cat, Dog);
@@ -526,7 +528,553 @@ internal static class Catalog {
                 "If nothing is an outcome of its own, add a case for it to the union.",
                 "Otherwise create the value from the case that is meant.",
             ],
-            Silent: "Test projects, which make the empty union to pin what it does. `default` for an `out` parameter, which a `Try` method sets when it returns false. `default` of `Pet?` or of a `closed` class, which is `null`. A union with a nullable case (`union Reading(double, string?)`), where `null` is a case. A struct with a `[Union]` attribute of its own, which can give its zero value a meaning."),
+            Silent: "Test projects, which make the empty union to pin what it does. `default` for an `out` parameter, which a `Try` method sets when it returns false. `default` of `Pet?` or of a `closed` class, which is `null`. A union with a nullable case (`union Reading(double, string?)`), where `null` is a case. A custom `[Union]` struct whose `Value` is a computed getter (such as `Ward.Option<T>`, where `default` is `None`)."),
+        new(
+            Id: "WD7004",
+            OldId: "",
+            Name: "OpenUnionCase",
+            Category: "Unions",
+            Level: Level.Warning,
+            Title: "Declare a closed class case sealed or closed",
+            Message: "Declare case '{0}' of '{1}' sealed or closed",
+            Catches: "A direct subtype of a C# 15 `closed` class or record that carries neither `sealed` nor `closed`.",
+            Why: "An open subtype of a `closed` hierarchy lets outside code inherit from a case, breaking the exhaustiveness guarantee of the closed set.",
+            Bad: """
+                 public closed record Payment;
+                 public record CardPayment(decimal Amount) : Payment;
+                 """,
+            Good: """
+                  public closed record Payment;
+                  public sealed record CardPayment(decimal Amount) : Payment;
+                  """,
+            Fix: [
+                "Add `sealed` to a leaf case.",
+                "Add `closed` if the case itself has a fixed set of subtypes.",
+            ],
+            Silent: "Test projects, `sealed` cases, `closed` intermediate cases, and types whose base class is not `closed`."),
+        new(
+            Id: "WD7005",
+            OldId: "",
+            Name: "UnionTypeTest",
+            Category: "Unions",
+            Level: Level.Warning,
+            Title: "Match union cases in a switch",
+            Message: "Pick the case of '{0}' in a switch that names every case instead of testing for one with 'is' or 'as'",
+            Catches: "An `is` expression whose pattern names a type, or an `as` expression, applied to a C# 15 `union` or `closed` class outside a `switch`.",
+            Why: "`if (payment is CardPayment)` or `payment as CardPayment` ignores every other case and stays silent when a new case is added to the union later.",
+            Bad: """
+                 public union Pet(Cat, Dog);
+                 static bool IsCat(Pet pet) => pet is Cat;
+                 """,
+            Good: """
+                  static bool IsCat(Pet pet) => pet switch { Cat => true, Dog => false };
+                  """,
+            Fix: [
+                "Replace the `is` or `as` test with a `switch` expression or `switch` statement that handles every case of the union.",
+            ],
+            Silent: "Test projects, `is null` / `is not null` checks, and patterns that do not test a case type."),
+        new(
+            Id: "WD8101",
+            OldId: "",
+            Name: "VoidResult",
+            Category: "Functional",
+            Level: Level.Error,
+            Title: "Return a value in place of void in the functional core",
+            Message: "'{0}' has a void result; return what it computes instead: the new state as a 'with' copy or a new record, a result value for an outcome that can fail, or a Func delegate in place of an Action delegate",
+            Catches: "Inside `[Ward.FunctionalCore]`, a `void` method, operator, local function, delegate declaration, `Action`-style delegate type, or lambda becoming a `void` delegate.",
+            Why: "A `void` member in a functional core can only justify its existence through a side effect or mutation.",
+            Bad: """
+                 [Ward.FunctionalCore]
+                 public static class Counter { public static void Tick(int n) { _ = n; } }
+                 """,
+            Good: """
+                  [Ward.FunctionalCore]
+                  public static class Counter { public static int Tick(int n) => n + 1; }
+                  """,
+            Fix: [
+                "Return the computed value or updated immutable state instead of `void`.",
+                "Use `Func<...>` instead of `Action<...>`.",
+            ],
+            Silent: "Types outside `[Ward.FunctionalCore]`."),
+        new(
+            Id: "WD8102",
+            OldId: "",
+            Name: "HiddenInput",
+            Category: "Functional",
+            Level: Level.Error,
+            Title: "Take every input of the functional core as an argument",
+            Message: "'{0}' depends on {1}, which no argument carries; instead: {2}",
+            Catches: "Inside `[Ward.FunctionalCore]`, reads of hidden inputs (clock, timezone, culture, random, platform constants, process-wide state, non-deterministic `GetHashCode`, or hash-ordered collection iteration order).",
+            Why: "Hidden inputs break referential transparency so the same call produces different results across runs, machines or timezones.",
+            Bad: """
+                 [Ward.FunctionalCore]
+                 public static class Stamps { public static DateTimeOffset Current() => DateTimeOffset.UtcNow; }
+                 """,
+            Good: """
+                  [Ward.FunctionalCore]
+                  public static class Stamps { public static DateTimeOffset Current(DateTimeOffset now) => now; }
+                  """,
+            Fix: [
+                "Pass the value (timestamp, seed, culture, comparer) in as a parameter from the imperative shell.",
+                "For hash-ordered collections, sort with an explicit comparer or use an order-free operation.",
+            ],
+            Silent: "Types outside `[Ward.FunctionalCore]` and pure members in `MemberTable.tsv`."),
+        new(
+            Id: "WD8103",
+            OldId: "",
+            Name: "RefOutParameter",
+            Category: "Functional",
+            Level: Level.Error,
+            Title: "Return every output as part of the result in the functional core",
+            Message: "Return the value that parameter '{0}' carries as part of the result instead: Ward.Option<T> or Ward.Result<T, TError> (via <WardTypes>true</WardTypes>) for a value that can be missing or fail, otherwise a record or a tuple of the values; for input, take a plain or 'in' parameter",
+            Catches: "Inside `[Ward.FunctionalCore]`, a `ref` or `out` parameter on any member.",
+            Why: "`ref` and `out` parameters mutate caller storage and obscure the function's output shape.",
+            Bad: """
+                 [Ward.FunctionalCore]
+                 public static class MathCore { public static int Halve(int value, out int rem) { rem = value % 2; return value / 2; } }
+                 """,
+            Good: """
+                  [Ward.FunctionalCore]
+                  public static class MathCore { public static (int Quotient, int Remainder) Halve(int value) => (value / 2, value % 2); }
+                  """,
+            Fix: [
+                "Return the outputs as a record, a tuple, `Ward.Option<T>` or `Ward.Result<T, TError>`.",
+                "Use a plain or `in` / `ref readonly` parameter for inputs.",
+            ],
+            Silent: "Types outside `[Ward.FunctionalCore]`, `in` / `ref readonly` parameters, and a custom `[Union]` struct's `public bool TryGetValue(out Case value)` accessor."),
+        new(
+            Id: "WD8104",
+            OldId: "",
+            Name: "ParameterWrite",
+            Category: "Functional",
+            Level: Level.Error,
+            Title: "Return a changed copy instead of writing through a parameter",
+            Message: "Leave the data reached from parameter '{0}' unchanged and return a changed copy instead: a 'with' expression for a record, a new immutable collection for elements; change the return type to include the updated state alongside any computed result instead of discarding the update",
+            Catches: "Inside `[Ward.FunctionalCore]`, assignments, mutating calls or `ref`/`out` writes targeting memory reached from a parameter.",
+            Why: "Mutating a caller's object or collection creates hidden side effects that violate functional-core isolation.",
+            Bad: """
+                 [Ward.FunctionalCore]
+                 public static class Bag { public static int AddItem(List<int> items, int item) { items.Add(item); return items.Count; } }
+                 """,
+            Good: """
+                  [Ward.FunctionalCore]
+                  public static class Bag { public static ImmutableArray<int> AddItem(ImmutableArray<int> items, int item) => items.Add(item); }
+                  """,
+            Fix: [
+                "Take an immutable type (`ImmutableArray<T>`, record) and return the changed copy instead of mutating the argument.",
+            ],
+            Silent: "Types outside `[Ward.FunctionalCore]` and mutations of freshly allocated local builders that never escape."),
+        new(
+            Id: "WD8105",
+            OldId: "",
+            Name: "FieldStateChange",
+            Category: "Functional",
+            Level: Level.Error,
+            Title: "Keep state as constructed and return a new instance",
+            Message: "Keep the state held in '{0}' as constructed and return a new instance with the changed value instead",
+            Catches: "Inside `[Ward.FunctionalCore]`, mutations of fields, collections reached from fields, event subscriptions, `this = ...` outside struct constructors, or `field` writes outside `init`.",
+            Why: "Mutating instance or static state after construction makes core objects stateful and order-dependent.",
+            Bad: """
+                 [Ward.FunctionalCore]
+                 public struct Meter(int reading) { public int Reading { get; } = reading; public int Clear() { var old = Reading; this = default; return old; } }
+                 """,
+            Good: """
+                  [Ward.FunctionalCore]
+                  public readonly record struct Meter(int Reading) { public Meter Cleared() => new(0); }
+                  """,
+            Fix: [
+                "Return a new instance (or `this with { ... }`) instead of mutating `this` or a field.",
+            ],
+            Silent: "Types outside `[Ward.FunctionalCore]` and initialization inside constructors or `init` accessors."),
+        new(
+            Id: "WD8106",
+            OldId: "",
+            Name: "CurrentCulture",
+            Category: "Functional",
+            Level: Level.Error,
+            Title: "Pass the culture or comparer explicitly",
+            Message: "Format and parse with CultureInfo.InvariantCulture or a supplied culture, compare text with StringComparison.Ordinal, and sort text with StringComparer.Ordinal or a supplied comparer",
+            Catches: "Inside `[Ward.FunctionalCore]`, culture-dependent formatting, parsing, string comparison, string sorting, `orderby` on strings, span binary search on strings, or sorted collections of strings without an explicit comparer.",
+            Why: "Implicit current-culture calls depend on thread locale and produce different output or sort order across environments.",
+            Bad: """
+                 [Ward.FunctionalCore]
+                 public static class Prices { public static string Text(decimal amount) => amount.ToString(); }
+                 """,
+            Good: """
+                  [Ward.FunctionalCore]
+                  public static class Prices { public static string Text(decimal amount) => amount.ToString(CultureInfo.InvariantCulture); }
+                  """,
+            Fix: [
+                "Pass `CultureInfo.InvariantCulture` (or a culture parameter) when formatting or parsing.",
+                "Pass `StringComparison.Ordinal` / `StringComparer.Ordinal` when comparing or sorting strings.",
+            ],
+            Silent: "Types outside `[Ward.FunctionalCore]` and culture-free types (`char`, `bool`, `Guid`, `Rune`, `Version`, `Uri`, enums, `string.ToString`)."),
+        new(
+            Id: "WD8107",
+            OldId: "",
+            Name: "UnsafeCode",
+            Category: "Functional",
+            Level: Level.Error,
+            Title: "Use spans in place of pointers and unsafe code in the functional core",
+            Message: "Use Span<T>, ReadOnlySpan<T> or Memory<T> in place of pointers and unsafe code, and keep interop in the shell",
+            Catches: "Inside `[Ward.FunctionalCore]`, pointer types, function pointers, `&` address-of, `fixed`, `unsafe` modifiers/blocks, and `unsafe(...)` expressions.",
+            Why: "Unsafe memory access bypasses type safety and immutability guarantees in the functional core.",
+            Bad: """
+                 [Ward.FunctionalCore]
+                 public static class Raw { public static unsafe int Read(int value) => value; }
+                 """,
+            Good: """
+                  [Ward.FunctionalCore]
+                  public static class Raw { public static int Read(ReadOnlySpan<int> values) => values is [var first, ..] ? first : 0; }
+                  """,
+            Fix: [
+                "Use `ReadOnlySpan<T>` / `Span<T>` instead of pointers and `unsafe`.",
+                "Move low-level interop into the shell outside `[Ward.FunctionalCore]`.",
+            ],
+            Silent: "Types outside `[Ward.FunctionalCore]`."),
+        new(
+            Id: "WD8201",
+            OldId: "",
+            Name: "MutableField",
+            Category: "Functional",
+            Level: Level.Error,
+            Title: "Keep fields and primary-constructor parameters immutable in the functional core",
+            Message: "Keep '{0}' immutable: declare a field readonly or const, leave a primary-constructor parameter unassigned, and return a new instance with the changed value",
+            Catches: "Inside `[Ward.FunctionalCore]`, a non-`readonly` non-`const` field or a primary-constructor parameter that is mutated in a member body.",
+            Why: "Mutable fields allow state to change after construction, breaking value semantics in the functional core.",
+            Bad: """
+                 [Ward.FunctionalCore]
+                 public sealed class Box { private int _value = 1; public int Value() => _value; }
+                 """,
+            Good: """
+                  [Ward.FunctionalCore]
+                  public sealed class Box { private readonly int _value = 1; public int Value() => _value; }
+                  """,
+            Fix: [
+                "Mark the field `readonly` or `const`.",
+                "Leave primary-constructor parameters unassigned and return a new instance for changes.",
+            ],
+            Silent: "Types outside `[Ward.FunctionalCore]` (where WD3002 still covers primary-constructor parameter mutation)."),
+        new(
+            Id: "WD8202",
+            OldId: "",
+            Name: "SetAccessor",
+            Category: "Functional",
+            Level: Level.Error,
+            Title: "Use init or get-only properties in the functional core",
+            Message: "Replace 'set' with 'init', or remove it for a get-only property, and produce a changed copy with a 'with' expression",
+            Catches: "Inside `[Ward.FunctionalCore]`, any property with a `set` accessor.",
+            Why: "Public or private property setters allow mutation after construction.",
+            Bad: """
+                 [Ward.FunctionalCore]
+                 public sealed class Item { public string Name { get; set; } = ""; }
+                 """,
+            Good: """
+                  [Ward.FunctionalCore]
+                  public sealed record Item { public string Name { get; init; } = ""; }
+                  """,
+            Fix: [
+                "Replace `set;` with `init;`, or remove `set;` for a get-only property.",
+            ],
+            Silent: "Types outside `[Ward.FunctionalCore]`."),
+        new(
+            Id: "WD8203",
+            OldId: "",
+            Name: "MutableCollectionMember",
+            Category: "Functional",
+            Level: Level.Error,
+            Title: "Hold immutable collections in the functional core",
+            Message: "Hold an immutable collection instead: ImmutableArray<T>, ImmutableList<T>, ImmutableDictionary<TKey, TValue> or a frozen collection, sorted with an explicit comparer when its order leaves the collection, and string in place of StringBuilder",
+            Catches: "Inside `[Ward.FunctionalCore]`, a field or property typed as an array, `StringBuilder`, `Memory<T>`, `ArraySegment<T>`, any `System.Collections(.Generic/.ObjectModel)` type, or an immutable collection `Builder`.",
+            Why: "A `readonly` reference to a mutable collection (`List<T>`, `T[]`) still lets callers or methods mutate its contents.",
+            Bad: """
+                 [Ward.FunctionalCore]
+                 public sealed record Tagged(List<string> Tags);
+                 """,
+            Good: """
+                  [Ward.FunctionalCore]
+                  public sealed record Tagged(ImmutableArray<string> Tags);
+                  """,
+            Fix: [
+                "Use `ImmutableArray<T>`, `Ward.EquatableArray<T>`, `ImmutableDictionary<K, V>`, `FrozenDictionary<K, V>`, or `string`.",
+            ],
+            Silent: "Types outside `[Ward.FunctionalCore]` and local temporary collections that do not become fields or properties."),
+        new(
+            Id: "WD8301",
+            OldId: "",
+            Name: "Throw",
+            Category: "Functional",
+            Level: Level.Error,
+            Title: "Return failures as values in the functional core",
+            Message: "Return the failure as a value instead of throwing: Ward.Result<T, TError> or Ward.Option<T> (via <WardTypes>true</WardTypes>), or an error case of a union of your own that the caller matches",
+            Catches: "Inside `[Ward.FunctionalCore]`, `throw` statements, `throw` expressions, exception `Throw...` helpers, and calls to `[DoesNotReturn]` members.",
+            Why: "Exceptions are invisible in the return type and let failures bypass callers instead of forcing explicit handling.",
+            Bad: """
+                 [Ward.FunctionalCore]
+                 public static class Ages { public static int Check(int age) => age >= 0 ? age : throw new ArgumentOutOfRangeException(nameof(age)); }
+                 """,
+            Good: """
+                  [Ward.FunctionalCore]
+                  public static class Ages { public static Result<int, string> Check(int age) => age >= 0 ? new Ok<int>(age) : new Error<string>("negative"); }
+                  """,
+            Fix: [
+                "Return `Ward.Result<T, TError>`, `Ward.Option<T>`, or a domain union carrying the failure case.",
+            ],
+            Silent: "Types outside `[Ward.FunctionalCore]`."),
+        new(
+            Id: "WD8302",
+            OldId: "",
+            Name: "PartialMember",
+            Category: "Functional",
+            Level: Level.Error,
+            Title: "Use total operations in the functional core",
+            Message: "'{0}' fails for some inputs; instead of '{0}': {1}; return the failure as Ward.Option<T> or Ward.Result<T, TError> (via <WardTypes>true</WardTypes>) rather than a stand-in value, and fail the whole result when a batch fails on any bad element",
+            Catches: "Inside `[Ward.FunctionalCore]`, partial operations whose preconditions are not proven by a dominating guard: integer division/remainder, unchecked indexers, `First`/`Single`, `Parse`, dictionary `[]`, downcasts, covariant array stores, and partial framework members in `MemberTable.tsv`.",
+            Why: "Partial operations throw at runtime on edge inputs (`0`, empty sequences, missing keys) even when no `throw` appears in source.",
+            Bad: """
+                 [Ward.FunctionalCore]
+                 public static class Calc { public static int Div(int a, int b) => a / b; }
+                 """,
+            Good: """
+                  [Ward.FunctionalCore]
+                  public static class Calc { public static Option<int> Div(int a, int b) => b == 0 ? new None() : new Some<int>(a / b); }
+                  """,
+            Fix: [
+                "Guard the precondition before the call (e.g. `if (b == 0)` or `TryGetValue` / `TryParse`) and return `Option<T>` or `Result<T, TError>`.",
+            ],
+            Silent: "Types outside `[Ward.FunctionalCore]` and calls whose preconditions are proven by a dominating guard."),
+        new(
+            Id: "WD8303",
+            OldId: "",
+            Name: "ReturnNull",
+            Category: "Functional",
+            Level: Level.Error,
+            Title: "Represent missing results explicitly in the functional core",
+            Message: "Represent a missing result explicitly: return Ward.Option<T> or Ward.Result<T, TError> (via <WardTypes>true</WardTypes>), or a union of your own with an empty case, and test a value instead of asserting it with '!'",
+            Catches: "Inside `[Ward.FunctionalCore]`, returning `null` or nullable `default`, writing `T?` in a return type, or using the null-forgiving operator `!`.",
+            Why: "Nullable returns and `!` hide missing values behind nullability warnings instead of modeling absence as an explicit union case.",
+            Bad: """
+                 [Ward.FunctionalCore]
+                 public static class Names { public static string? Find(bool ok) => ok ? "Ada" : null; }
+                 """,
+            Good: """
+                  [Ward.FunctionalCore]
+                  public static class Names { public static Option<string> Find(bool ok) => ok ? new Some<string>("Ada") : new None(); }
+                  """,
+            Fix: [
+                "Return `Ward.Option<T>` (or `Ward.Result<T, TError>` / a domain union) instead of `T?` and `null`.",
+                "Replace `!` with a pattern check that handles the missing case.",
+            ],
+            Silent: "Types outside `[Ward.FunctionalCore]`."),
+        new(
+            Id: "WD8304",
+            OldId: "",
+            Name: "DefaultImmutableArray",
+            Category: "Functional",
+            Level: Level.Error,
+            Title: "Create an empty ImmutableArray<T> with [] or ImmutableArray<T>.Empty",
+            Message: "The default ImmutableArray<{0}> wraps no array, so Length, the indexer and a list pattern throw NullReferenceException; write [] or ImmutableArray<{0}>.Empty, and test a value from outside the core with IsDefault or IsDefaultOrEmpty",
+            Catches: "Inside `[Ward.FunctionalCore]`, `default`, `default(ImmutableArray<T>)`, `new ImmutableArray<T>()`, or target-typed `new()` for `ImmutableArray<T>`.",
+            Why: "A default `ImmutableArray<T>` has a null backing array and crashes on `Length`, iteration and list patterns.",
+            Bad: """
+                 [Ward.FunctionalCore]
+                 public static class Items { public static ImmutableArray<int> Empty() => default; }
+                 """,
+            Good: """
+                  [Ward.FunctionalCore]
+                  public static class Items { public static ImmutableArray<int> Empty() => []; }
+                  """,
+            Fix: [
+                "Write `[]` or `ImmutableArray<T>.Empty` instead of `default` or `new()`.",
+            ],
+            Silent: "Types outside `[Ward.FunctionalCore]` and `Ward.EquatableArray<T>` (whose `default` is empty)."),
+        new(
+            Id: "WD8401",
+            OldId: "",
+            Name: "OpenCoreClass",
+            Category: "Functional",
+            Level: Level.Error,
+            Title: "Declare a core class sealed, static or closed",
+            Message: "Declare '{0}' sealed or static, or closed when its subtypes are the cases of a union",
+            Catches: "Inside `[Ward.FunctionalCore]`, a class or record that carries neither `sealed`, `static` nor `closed`.",
+            Why: "An open core class allows unverified subclasses outside the core or unbounded polymorphism.",
+            Bad: """
+                 [Ward.FunctionalCore]
+                 public class Price { public decimal Amount { get; init; } }
+                 """,
+            Good: """
+                  [Ward.FunctionalCore]
+                  public sealed class Price { public decimal Amount { get; init; } }
+                  """,
+            Fix: [
+                "Add `sealed` (or `static` for utility classes, or `closed` for union hierarchies).",
+            ],
+            Silent: "Types outside `[Ward.FunctionalCore]` and direct subtypes of `closed` classes (WD7004)."),
+        new(
+            Id: "WD8405",
+            OldId: "",
+            Name: "FlagTuple",
+            Category: "Functional",
+            Level: Level.Error,
+            Title: "Return a union instead of a flag tuple",
+            Message: "Return Ward.Option<T> or Ward.Result<T, TError> (via <WardTypes>true</WardTypes>) or a union of your own in place of '{0}', because a flag tuple lets the caller read the value without reading the flag; a bool that is data of its own goes into a record",
+            Catches: "Inside `[Ward.FunctionalCore]`, a tuple containing a `bool` alongside another type in a return type, property, delegate, or positional record property.",
+            Why: "A `(bool Found, T Value)` return lets callers read `Value` even when `Found` is false.",
+            Bad: """
+                 [Ward.FunctionalCore]
+                 public static class Lookup { public static (bool Found, string Name) Get(int id) => (id > 0, "ok"); }
+                 """,
+            Good: """
+                  [Ward.FunctionalCore]
+                  public static class Lookup { public static Option<string> Get(int id) => id > 0 ? new Some<string>("ok") : new None(); }
+                  """,
+            Fix: [
+                "Return `Ward.Option<T>`, `Ward.Result<T, TError>`, or a domain union.",
+                "If the `bool` is domain data rather than a validity flag, use a named `record`.",
+            ],
+            Silent: "Types outside `[Ward.FunctionalCore]` and tuples of `bool` elements alone."),
+        new(
+            Id: "WD8601",
+            OldId: "",
+            Name: "RuntimeType",
+            Category: "Functional",
+            Level: Level.Error,
+            Title: "Work through the static type instead of testing the runtime type",
+            Message: "Work through the static type instead of testing the runtime type: add a constraint and call its member, take a function parameter, or model the alternatives as a union",
+            Catches: "Inside `[Ward.FunctionalCore]`, `is`/`as`/switch type tests, downcasts or `GetType()` on `object`, `dynamic` or type parameters, `typeof(T)` of a type parameter, and any written `dynamic`.",
+            Why: "Runtime type inspection bypasses static exhaustiveness and hides variant behavior.",
+            Bad: """
+                 [Ward.FunctionalCore]
+                 public static class Format { public static bool IsText(object value) => value is string; }
+                 """,
+            Good: """
+                  [Ward.FunctionalCore]
+                  public static class Format { public static int Length(string value) => value.Length; }
+                  """,
+            Fix: [
+                "Model the finite set of alternatives as a `union` or `closed` class, or constrain the generic type parameter.",
+            ],
+            Silent: "Types outside `[Ward.FunctionalCore]`, union values, null checks alone, and `Equals(object)` / `CompareTo(object)` overrides."),
+        new(
+            Id: "WD8701",
+            OldId: "",
+            Name: "MutableCapture",
+            Category: "Functional",
+            Level: Level.Error,
+            Title: "Capture a variable that is assigned once, or pass the value in",
+            Message: "The closure captures '{0}', which is assigned after its declaration; capture a local that is assigned once instead, or pass the value to the closure as a parameter",
+            Catches: "Inside `[Ward.FunctionalCore]`, a lambda, anonymous method or local function that captures a variable reassigned anywhere after declaration.",
+            Why: "Capturing a reassigned variable makes the closure's behavior depend on when it runs rather than the value at creation time.",
+            Bad: """
+                 [Ward.FunctionalCore]
+                 public static class Adders { public static Func<int, int> Make(int n) { var d = n; Func<int, int> f = x => x + d; d = n + 1; return f; } }
+                 """,
+            Good: """
+                  [Ward.FunctionalCore]
+                  public static class Adders { public static Func<int, int> Make(int n) { var d = n + 1; return x => x + d; } }
+                  """,
+            Fix: [
+                "Capture a local assigned once, or pass the value as a parameter to the closure.",
+            ],
+            Silent: "Types outside `[Ward.FunctionalCore]` and closures over single-assignment locals."),
+        new(
+            Id: "WD8801",
+            OldId: "",
+            Name: "ShellBoundary",
+            Category: "Functional",
+            Level: Level.Error,
+            Title: "Keep Shell types and locks outside the functional core",
+            Message: "'{0}' is outside the functional core; mark it [Ward.FunctionalCore] if '{0}' is a pure type of your own, list a trusted third-party library in ward_pure_apis, and otherwise keep this member and its type in the core and take the result of '{0}' as a parameter, or return a value that describes the effect for the shell to run",
+            Catches: "Inside `[Ward.FunctionalCore]`, references to non-core/Shell types (I/O, HTTP, DI, reflection, concurrency primitives, unmarked project types) and `lock` statements.",
+            Why: "Letting Shell types or locks enter the core breaks the functional-core / imperative-shell boundary.",
+            Bad: """
+                 [Ward.FunctionalCore]
+                 public static class Guarded { public static int Read(object gate, int x) { lock (gate) return x; } }
+                 """,
+            Good: """
+                  [Ward.FunctionalCore]
+                  public static class Guarded { public static int Read(int x) => x; }
+                  """,
+            Fix: [
+                "Move I/O, locking and shell calls to the imperative shell and pass plain values into the core.",
+                "Mark pure types of your own `[Ward.FunctionalCore]`, or list pure third-party namespaces/types in `ward_pure_apis` in `.editorconfig`.",
+            ],
+            Silent: "Types outside `[Ward.FunctionalCore]`, `[Ward.FunctionalCore]` types, built-in pure System types, and entries in `ward_pure_apis`."),
+        new(
+            Id: "WD8802",
+            OldId: "",
+            Name: "AsyncBoundary",
+            Category: "Functional",
+            Level: Level.Error,
+            Title: "Keep asynchronous work outside the functional core",
+            Message: "'{0}' is asynchronous; await it in the shell and pass the plain result to the core, or return a value that describes the work for the shell to run",
+            Catches: "Inside `[Ward.FunctionalCore]`, references to `Task`, `ValueTask`, `IAsyncEnumerable<T>`, `IAsyncDisposable`, awaiters, and `async` lambdas or methods.",
+            Why: "Async code exists for I/O and scheduling; awaiting in the shell keeps the core synchronous, deterministic and trivially testable.",
+            Bad: """
+                 [Ward.FunctionalCore]
+                 public static class Calc { public static Task<int> DoubleAsync(int x) => Task.FromResult(x * 2); }
+                 """,
+            Good: """
+                  [Ward.FunctionalCore]
+                  public static class Calc { public static int Double(int x) => x * 2; }
+                  """,
+            Fix: [
+                "Await the asynchronous work in the shell and pass the plain value into the core.",
+            ],
+            Silent: "Types outside `[Ward.FunctionalCore]`."),
+        new(
+            Id: "WD8803",
+            OldId: "",
+            Name: "ShellInheritance",
+            Category: "Functional",
+            Level: Level.Error,
+            Title: "Keep implementations of core types in the functional core",
+            Message: "Keep the implementation of '{0}' in the core or use composition in the shell",
+            Catches: "A type outside `[Ward.FunctionalCore]` that derives from a `[Ward.FunctionalCore]` class or implements a `[Ward.FunctionalCore]` interface.",
+            Why: "A shell subtype of a core contract lets side-effecting code slip past the core boundary wherever the core type is accepted.",
+            Bad: """
+                 [Ward.FunctionalCore]
+                 public interface IPrice { decimal Compute(int n); }
+                 public sealed class ShellPrice : IPrice { public decimal Compute(int n) => n; }
+                 """,
+            Good: """
+                  [Ward.FunctionalCore]
+                  public interface IPrice { decimal Compute(int n); }
+                  [Ward.FunctionalCore]
+                  public sealed class CorePrice : IPrice { public decimal Compute(int n) => n; }
+                  """,
+            Fix: [
+                "Mark the implementing type `[Ward.FunctionalCore]` if it is pure, or use composition in the shell instead of inheritance.",
+            ],
+            Silent: "Types that carry `[Ward.FunctionalCore]` and types implementing non-core interfaces."),
+        new(
+            Id: "WD8901",
+            OldId: "",
+            Name: "SourceSuppression",
+            Category: "Functional",
+            Level: Level.Error,
+            Title: "Switch rules off in .editorconfig, not in the source of the functional core",
+            Message: "{0} switches off {1} in the functional core; {2}",
+            Catches: "Inside `[Ward.FunctionalCore]`, `#pragma warning disable` naming a `WD` rule or no rule, `[SuppressMessage]`/`[UnconditionalSuppressMessage]` for a `WD` rule, `[GeneratedCode]`, `<auto-generated>` headers, and generated file names covering core declarations.",
+            Why: "In-source suppressions and fake generated-code marks hide core-rule violations from code review; project-wide policy belongs in `.editorconfig` where the owner sees it.",
+            Bad: """
+                 [Ward.FunctionalCore]
+                 public static class Suppressed {
+                 #pragma warning disable WD8301
+                     public static int Value(int x) => x + 1;
+                 #pragma warning restore WD8301
+                 }
+                 """,
+            Good: """
+                  [Ward.FunctionalCore]
+                  public static class Clean { public static int Value(int x) => x + 1; }
+                  """,
+            Fix: [
+                "Remove the suppression or generated-code mark and fix the core code as the reported rule says.",
+                "If a project intentionally lowers a rule, set `dotnet_diagnostic.WD####.severity` in `.editorconfig` with a comment explaining why.",
+            ],
+            Silent: "Types outside `[Ward.FunctionalCore]` (where WD4002 checks suppression reasons), `.editorconfig` / `<NoWarn>`, and `WardTypes.cs` declaring only the eight package types.",
+            NotConfigurable: true),
         // `ward new` inserts a rule above this line.
     ];
 

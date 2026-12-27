@@ -59,8 +59,77 @@ dotnet_diagnostic.WD6002.severity = warning
 # WD7001 Name the cases of a union instead of catching them all. Fix: Replace the pattern with the one the message gives; it can be pasted as it is. A `default:` label becomes `case Dog or Fish or null:`. `null` is the union that holds no case (`default`, or `FirstOrDefault()` of an empty list).
 dotnet_diagnostic.WD7001.severity = warning
 
-# WD7002 Give each case of a union a label in a switch statement. Fix: Add a `case` label for each case the message lists, with what the code should do for it.
+# WD7002 Give each case of a union a label in a switch statement. Fix: Add an unguarded `case` label for each case the message lists, with what the code should do for it.
 dotnet_diagnostic.WD7002.severity = warning
 
 # WD7003 Create a union from one of its cases. Fix: For "nothing", make the type nullable (`Pet?`) and use `null`, in a conditional `(Pet?)null`; the compiler then asks each switch for a `null` arm.
 dotnet_diagnostic.WD7003.severity = warning
+
+# WD7004 Declare a closed class case sealed or closed. Fix: Add `sealed` to a leaf case.
+dotnet_diagnostic.WD7004.severity = warning
+
+# WD7005 Match union cases in a switch. Fix: Replace the `is` or `as` test with a `switch` expression or `switch` statement that handles every case of the union.
+dotnet_diagnostic.WD7005.severity = warning
+
+# WD8101 Return a value in place of void in the functional core. Fix: Return the computed value or updated immutable state instead of `void`.
+dotnet_diagnostic.WD8101.severity = error
+
+# WD8102 Take every input of the functional core as an argument. Fix: Pass the value (timestamp, seed, culture, comparer) in as a parameter from the imperative shell.
+dotnet_diagnostic.WD8102.severity = error
+
+# WD8103 Return every output as part of the result in the functional core. Fix: Return the outputs as a record, a tuple, `Ward.Option<T>` or `Ward.Result<T, TError>`.
+dotnet_diagnostic.WD8103.severity = error
+
+# WD8104 Return a changed copy instead of writing through a parameter. Fix: Take an immutable type (`ImmutableArray<T>`, record) and return the changed copy instead of mutating the argument.
+dotnet_diagnostic.WD8104.severity = error
+
+# WD8105 Keep state as constructed and return a new instance. Fix: Return a new instance (or `this with { ... }`) instead of mutating `this` or a field.
+dotnet_diagnostic.WD8105.severity = error
+
+# WD8106 Pass the culture or comparer explicitly. Fix: Pass `CultureInfo.InvariantCulture` (or a culture parameter) when formatting or parsing.
+dotnet_diagnostic.WD8106.severity = error
+
+# WD8107 Use spans in place of pointers and unsafe code in the functional core. Fix: Use `ReadOnlySpan<T>` / `Span<T>` instead of pointers and `unsafe`.
+dotnet_diagnostic.WD8107.severity = error
+
+# WD8201 Keep fields and primary-constructor parameters immutable in the functional core. Fix: Mark the field `readonly` or `const`.
+dotnet_diagnostic.WD8201.severity = error
+
+# WD8202 Use init or get-only properties in the functional core. Fix: Replace `set;` with `init;`, or remove `set;` for a get-only property.
+dotnet_diagnostic.WD8202.severity = error
+
+# WD8203 Hold immutable collections in the functional core. Fix: Use `ImmutableArray<T>`, `Ward.EquatableArray<T>`, `ImmutableDictionary<K, V>`, `FrozenDictionary<K, V>`, or `string`.
+dotnet_diagnostic.WD8203.severity = error
+
+# WD8301 Return failures as values in the functional core. Fix: Return `Ward.Result<T, TError>`, `Ward.Option<T>`, or a domain union carrying the failure case.
+dotnet_diagnostic.WD8301.severity = error
+
+# WD8302 Use total operations in the functional core. Fix: Guard the precondition before the call (e.g. `if (b == 0)` or `TryGetValue` / `TryParse`) and return `Option<T>` or `Result<T, TError>`.
+dotnet_diagnostic.WD8302.severity = error
+
+# WD8303 Represent missing results explicitly in the functional core. Fix: Return `Ward.Option<T>` (or `Ward.Result<T, TError>` / a domain union) instead of `T?` and `null`.
+dotnet_diagnostic.WD8303.severity = error
+
+# WD8304 Create an empty ImmutableArray<T> with [] or ImmutableArray<T>.Empty. Fix: Write `[]` or `ImmutableArray<T>.Empty` instead of `default` or `new()`.
+dotnet_diagnostic.WD8304.severity = error
+
+# WD8401 Declare a core class sealed, static or closed. Fix: Add `sealed` (or `static` for utility classes, or `closed` for union hierarchies).
+dotnet_diagnostic.WD8401.severity = error
+
+# WD8405 Return a union instead of a flag tuple. Fix: Return `Ward.Option<T>`, `Ward.Result<T, TError>`, or a domain union.
+dotnet_diagnostic.WD8405.severity = error
+
+# WD8601 Work through the static type instead of testing the runtime type. Fix: Model the finite set of alternatives as a `union` or `closed` class, or constrain the generic type parameter.
+dotnet_diagnostic.WD8601.severity = error
+
+# WD8701 Capture a variable that is assigned once, or pass the value in. Fix: Capture a local assigned once, or pass the value as a parameter to the closure.
+dotnet_diagnostic.WD8701.severity = error
+
+# WD8801 Keep Shell types and locks outside the functional core. Fix: Move I/O, locking and shell calls to the imperative shell and pass plain values into the core.
+dotnet_diagnostic.WD8801.severity = error
+
+# WD8802 Keep asynchronous work outside the functional core. Fix: Await the asynchronous work in the shell and pass the plain value into the core.
+dotnet_diagnostic.WD8802.severity = error
+
+# WD8803 Keep implementations of core types in the functional core. Fix: Mark the implementing type `[Ward.FunctionalCore]` if it is pure, or use composition in the shell instead of inheritance.
+dotnet_diagnostic.WD8803.severity = error

@@ -1,3 +1,5 @@
+using Ward.Functional;
+
 namespace Ward.Rules;
 
 /// <summary>
@@ -159,6 +161,10 @@ public sealed class WD2002BlockingWaitInAsyncAnalyzer : WardAnalyzer {
     }
 
     private static void Report(SyntaxNodeAnalysisContext context, Known known, SyntaxNode wait, Location place, string shown, string code, string note) {
+        if (CoreScope.IsInCore(context.ContainingSymbol)) {
+            return;
+        }
+
         var pool = false;
         if (!SyntaxFacts.IsInAsyncCode(wait)) {
             pool = IsInTaskRun(context, known, wait);

@@ -5,4 +5,4 @@ dotnet_analyzer_diagnostic.category-Unions.severity = error
 
 [src/Ward.Cli/{Catalog.cs,Core/*.cs}]
 # Fixed CultureInvariant [GeneratedRegex] patterns in Ward.Cli.Core carry no runtime state or I/O.
-fprog_pure_apis = System.Text.RegularExpressions
+ward_pure_apis = System.Text.RegularExpressions

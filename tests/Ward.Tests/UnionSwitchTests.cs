@@ -107,8 +107,9 @@ public sealed partial class UnionSwitchTests(TestContext testContext) {
         for (var i = 0; i < switches.Count; i++) {
             var chosen = switches[i].Label.Split('|', StringSplitOptions.RemoveEmptyEntries).Select(label => labels.IndexOf(label)).ToList();
             var catchesAll = chosen.Exists(label => takesNew.TrueForAll(taken => taken.Unguarded[label]));
-            var about = chosen.FindAll(label => takesNew.TrueForAll(taken => !taken.Unguarded[label] && !taken.Guarded[label]));
-            var forgotten = subject.Cases.Where(name => about.TrueForAll(label => takesCase[name].TrueForAll(taken => !taken[label])));
+            var unguarded = chosen.FindAll(label => !labels[label].Contains(" when ") && labels[label] != "default:");
+            var forgotten = subject.Cases.Where(name => unguarded.TrueForAll(label =>
+                !new[] { 1, 99 }.All(member => Taken(subject, subject.Value(name, member), 0)[label])));
             Assert.AreEqual(catchesAll ? "" : string.Join(", ", forgotten),
                 reported.TryGetValue(i, out var message) ? Forgotten().Match(message).Groups[1].Value : "", switches[i].Code);
         }

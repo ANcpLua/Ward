@@ -1,3 +1,5 @@
+using Ward.Functional;
+
 namespace Ward.Rules;
 
 /// <summary>`throw new T()` without a message where T takes one. New in Ward.</summary>
@@ -8,8 +10,13 @@ public sealed class WD1002ExceptionWithoutMessageAnalyzer : WardAnalyzer {
     protected override void Register(AnalysisContext context) =>
         context.RegisterOperationAction(Analyze, OperationKind.Throw);
 
-    private static void Analyze(OperationAnalysisContext context) =>
+    private static void Analyze(OperationAnalysisContext context) {
+        if (CoreScope.IsInCore(context.ContainingSymbol)) {
+            return;
+        }
+
         AnalyzeThrown(((IThrowOperation)context.Operation).Exception, context);
+    }
 
     private static void AnalyzeThrown(IOperation? thrown, OperationAnalysisContext context) {
         thrown = SyntaxFacts.UnwrapOperation(thrown);
