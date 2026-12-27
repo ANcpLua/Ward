@@ -188,8 +188,10 @@ raises Ward there and merges itself; that push publishes a new SDK, and the SDK'
 repositories in its variable `TRAIN_CONSUMERS` and writes a scorecard into the run summary. Two things need a hand:
 a new finding or a build break in a consumer keeps its Renovate pull request red (push the fix to
 that branch; on 2026-12-27 Ward 1.0.2's WD7005 did so in nami and Paperless), and packages built with the new SDK
-(RefTrace, dotcov) publish by their own procedure, not by the pull request. ErrorOrX turns Ward off, so a new SDK
-alone changes nothing in its packages and needs no release.
+(RefTrace, dotcov, ErrorOrX) publish by their own procedure, not by the pull request. A pushed package is not a listed
+one: nuget.org answered 404 for 1.0.3 for more than 13 minutes after the push, and the doorbell gave up at 10 (45 since).
+If it fails, ring by hand once both packages are listed:
+`gh workflow run release-train.yml -R ANcpLua/ANcpLua.NET.Sdk -f mode=full -f packages=ANcpLua.Ward@X.Y.Z,ANcpLua.Ward.Cli@X.Y.Z`.
 
 1.0.0 is the unified release that absorbed `ANcpLua.Fprog.Analyzers`. The tag sets a release's version;
 `VersionPrefix` in `Directory.Build.props` counts for local builds, whose `-local` keeps a local pack from
