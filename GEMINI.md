@@ -18,7 +18,7 @@ src/Ward.Analyzers/AsyncVoid.cs, SqlHoles.cs, ImmutableCollections.cs, UnionCase
 src/Ward.Analyzers/Functional/        functional-core engine (purity, reach, guards, union model, MemberTable.tsv)
 src/Ward.Analyzers/Descriptors.g.cs   generated from Catalog.cs (includes WD0000 probe descriptor)
 src/Ward.Analyzers/WardProbeAnalyzer.cs   emits WD0000 ("Ward ran on <Assembly> (<N> files)") when WardCheck=true
-src/Ward.Analyzers/WardAttributesGenerator.cs   incremental generator emitting [Embedded] [Ward.FunctionalCore], and EmbeddedAttribute where nothing else declares it
+src/Ward.Analyzers/WardAttributesGenerator.cs   incremental generator emitting [Embedded] [Ward.FunctionalCore], and a partial EmbeddedAttribute where source and post-init output declare none
 src/Ward.Analyzers/buildTransitive/   ANcpLua.Ward.props (WardCheck + <Ward>off</Ward>), ANcpLua.Ward.targets,
                                       sources/WardTypes.cs (opt-in via <WardTypes>true</WardTypes>)
 scripts/member_table.py, member_candidates.py, member_hand_candidates.tsv   member-table verifier

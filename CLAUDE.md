@@ -21,7 +21,7 @@ src/Ward.Analyzers/UnionCases.cs   what a pattern over a union takes, asked by W
 src/Ward.Analyzers/Functional/     functional-core engine (purity, reach, guards, union model, `MemberTable.tsv`)
 src/Ward.Analyzers/Descriptors.g.cs   generated: one DiagnosticDescriptor per rule, plus WD0000 (below)
 src/Ward.Analyzers/WardProbeAnalyzer.cs  WD0000, not a rule: "Ward ran on X (N files)" when WardCheck=true
-src/Ward.Analyzers/WardAttributesGenerator.cs   incremental generator emitting [Embedded] [Ward.FunctionalCore], and EmbeddedAttribute where nothing else declares it
+src/Ward.Analyzers/WardAttributesGenerator.cs   incremental generator emitting [Embedded] [Ward.FunctionalCore], and a partial EmbeddedAttribute where source and post-init output declare none
 src/Ward.Analyzers/buildTransitive/   `ANcpLua.Ward.props` (WardCheck + `<Ward>off</Ward>`), `ANcpLua.Ward.targets`,
                                    `sources/WardTypes.cs` (opt-in via `<WardTypes>true</WardTypes>`)
 scripts/member_table.py, member_candidates.py, member_hand_candidates.tsv   member-table verifier against the pinned SDK
@@ -182,6 +182,14 @@ exist only as GitHub prereleases.
 3. Watch the run (`gh run watch`), then the flat-container index
    (`https://api.nuget.org/v3-flatcontainer/ancplua.ward/index.json`), which listed new versions some
    minutes after the push for other ANcpLua packages.
+
+What a release sets off: the job `doorbell` in `publish.yml` rings Renovate in ANcpLua.NET.Sdk, whose pull request
+raises Ward there and merges itself; that push publishes a new SDK, and the SDK's `release-train.yml` rings the
+repositories in its variable `TRAIN_CONSUMERS` and writes a scorecard into the run summary. Two things need a hand:
+a new finding or a build break in a consumer keeps its Renovate pull request red (push the fix to
+that branch; on 2026-12-27 Ward 1.0.2's WD7005 did so in nami and Paperless), and packages built with the new SDK
+(RefTrace, dotcov) publish by their own procedure, not by the pull request. ErrorOrX turns Ward off, so a new SDK
+alone changes nothing in its packages and needs no release.
 
 1.0.0 is the unified release that absorbed `ANcpLua.Fprog.Analyzers`. The tag sets a release's version;
 `VersionPrefix` in `Directory.Build.props` counts for local builds, whose `-local` keeps a local pack from

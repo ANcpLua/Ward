@@ -22,7 +22,7 @@ Both packages are on nuget.org. In a repository, the analyzers go in as a packag
 command as a local tool, so every agent there runs the same version as `dotnet ward`:
 
 ```xml
-<PackageReference Include="ANcpLua.Ward" Version="1.0.1" PrivateAssets="all" />
+<PackageReference Include="ANcpLua.Ward" Version="1.0.3" PrivateAssets="all" />
 ```
 
 ```sh
@@ -98,8 +98,8 @@ that says why); `WD8901` is tagged `NotConfigurable` and cannot be lowered or di
 `EmbeddedAttribute` only where the project's source and the other generators' post-initialization output
 declare none; 1.0.1 and 1.0.2 always did, which broke the build with CS0260 beside a generator that declares it
 without `partial` (seen with MapsterExtensions.Generator 3.1.0, 2026-12-27). `<WardNoAttributes>true</WardNoAttributes>` (or defining
-`WARD_NO_ATTRIBUTES`) omits `[Ward.FunctionalCore]` from `WardAttributes.g.cs`; the `EmbeddedAttribute`
-definition stays unless `<Ward>off</Ward>` removes the analyzer/generator.
+`WARD_NO_ATTRIBUTES`) omits `[Ward.FunctionalCore]` from `WardAttributes.g.cs`; the check for
+`EmbeddedAttribute` still runs unless `<Ward>off</Ward>` removes the analyzer/generator.
 
 To also compile Ward's eight `public` functional-core types (`Ward.Option<T>`, `Ward.Some<T>`,
 `Ward.None`, `Ward.Result<T, TError>`, `Ward.Ok<T>`, `Ward.Error<TError>`,
