@@ -562,18 +562,14 @@ internal static class SqlHoles {
                 return IsFixedText(conversion.Operand, scope, depth);
             case IBinaryOperation { OperatorKind: BinaryOperatorKind.Add } concatenation:
                 return IsFixedText(concatenation.LeftOperand, scope, depth) && IsFixedText(concatenation.RightOperand, scope, depth);
-            case ICoalesceOperation coalesce:
-                return IsFixedText(coalesce.Value, scope, depth) && IsFixedText(coalesce.WhenNull, scope, depth);
             case IInterpolatedStringOperation interpolated:
                 foreach (var part in interpolated.Parts) {
                     if (part is IInterpolationOperation hole && !IsFixedText(hole.Expression, scope, depth)) { return false; }
                 }
                 return true;
-            case IConditionalOperation conditional:
-                return conditional.WhenFalse is not null && IsFixedText(conditional.WhenTrue, scope, depth) && IsFixedText(conditional.WhenFalse, scope, depth);
-            case ISwitchExpressionOperation choice:
-                foreach (var arm in choice.Arms) {
-                    if (!IsFixedText(arm.Value, scope, depth)) { return false; }
+            case IConditionalOperation or ICoalesceOperation or ISwitchExpressionOperation:
+                foreach (var alternative in SyntaxFacts.Alternatives(operation)) {
+                    if (!IsFixedText(alternative, scope, depth)) { return false; }
                 }
                 return true;
             case IParameterReferenceOperation parameter:

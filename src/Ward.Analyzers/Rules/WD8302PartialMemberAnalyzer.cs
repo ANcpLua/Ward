@@ -235,7 +235,7 @@ public sealed class WD8302PartialMemberAnalyzer : DiagnosticAnalyzer
     private static IOperation Holder(IOperation reference)
     {
         var current = reference;
-        while (current.Parent is IConditionalOperation { IsRef: true } conditional && conditional.Condition != current)
+        while (SyntaxFacts.ChoiceOf(current) is IConditionalOperation { IsRef: true } conditional)
             current = conditional;
 
         return current;

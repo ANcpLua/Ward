@@ -154,7 +154,7 @@ internal static class HashOrder
                     return true;
                 case ISpreadOperation { Parent: ICollectionExpressionOperation collection }:
                     return !KeepsOrderFree(collection, compilation);
-                case { } parent when WholeOfAlternative(current, parent) is { } whole:
+                case not null when SyntaxFacts.ChoiceOf(current) is { } whole:
                     // An alternative of a hash-ordered type is classified with the whole expression.
                     if (IsSource(whole, out _))
                         return false;
@@ -174,18 +174,6 @@ internal static class HashOrder
         }
 
         return true;
-    }
-
-    /// <summary>The conditional, coalescing or switch expression of which <paramref name="current" /> is a result.</summary>
-    private static IOperation? WholeOfAlternative(IOperation current, IOperation parent)
-    {
-        return parent switch
-        {
-            IConditionalOperation conditional when conditional.Condition != current => conditional,
-            ICoalesceOperation coalesce => coalesce,
-            ISwitchExpressionArmOperation arm when arm.Value == current => arm.Parent,
-            _ => null
-        };
     }
 
     private enum Use

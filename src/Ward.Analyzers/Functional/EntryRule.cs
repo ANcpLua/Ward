@@ -727,17 +727,9 @@ internal static class EntryRule
                     case IConversionOperation { IsImplicit: true, OperatorMethod: null } conversion:
                         pending.Push(conversion.Operand);
                         break;
-                    case IConditionalOperation { WhenFalse: { } alternative } conditional:
-                        pending.Push(conditional.WhenTrue);
-                        pending.Push(alternative);
-                        break;
-                    case ICoalesceOperation coalesce:
-                        pending.Push(coalesce.Value);
-                        pending.Push(coalesce.WhenNull);
-                        break;
-                    case ISwitchExpressionOperation switched:
-                        foreach (var arm in switched.Arms)
-                            pending.Push(arm.Value);
+                    case IConditionalOperation or ICoalesceOperation or ISwitchExpressionOperation:
+                        foreach (var alternative in SyntaxFacts.Alternatives(value))
+                            pending.Push(alternative);
                         break;
                     case ILocalReferenceOperation reference:
                         if (!DeclarationAnchors(reference.Local) && !AddAssignments(reference.Local))

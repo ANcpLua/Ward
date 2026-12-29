@@ -109,6 +109,25 @@ internal static class SyntaxFacts {
         }
     }
 
+    /// <summary>
+    /// The operations of which one gives the value of a `?:`, a `??` or a switch expression, and none for any other
+    /// operation. An alternative can be such an expression again, so a caller asks again with what it gets.
+    /// </summary>
+    public static ImmutableArray<IOperation> Alternatives(IOperation? operation) => operation switch {
+        IConditionalOperation { WhenFalse: { } whenFalse } conditional => [conditional.WhenTrue, whenFalse],
+        ICoalesceOperation coalesce => [coalesce.Value, coalesce.WhenNull],
+        ISwitchExpressionOperation choice => ImmutableArray.CreateRange(choice.Arms, static arm => arm.Value),
+        _ => [],
+    };
+
+    /// <summary>The way back: the `?:`, `??` or switch expression of which the operation is an alternative.</summary>
+    public static IOperation? ChoiceOf(IOperation alternative) => alternative.Parent switch {
+        IConditionalOperation conditional when conditional.Condition != alternative => conditional,
+        ICoalesceOperation coalesce => coalesce,
+        ISwitchExpressionArmOperation arm when arm.Value == alternative => arm.Parent,
+        _ => null,
+    };
+
     public static ConditionalAccessExpressionSyntax? EnclosingConditionalAccess(SyntaxNode memberBinding) {
         var previous = memberBinding;
         for (var current = memberBinding.Parent; current is not null; previous = current, current = current.Parent) {

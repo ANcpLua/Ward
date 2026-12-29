@@ -147,17 +147,11 @@ internal sealed class MutationRoots(
                 case IParenthesizedOperation or IConversionOperation or IConditionalAccessOperation:
                     value = ValueSource(value);
                     continue;
-                case IConditionalOperation conditional:
-                    return Trace(conditional.WhenTrue, start, shared, reads, widen, held)
-                        .Include(Trace(conditional.WhenFalse, start, shared, reads, widen, held));
-                case ICoalesceOperation coalesce:
-                    return Trace(coalesce.Value, start, shared, reads, widen, held)
-                        .Include(Trace(coalesce.WhenNull, start, shared, reads, widen, held));
-                case ISwitchExpressionOperation expression:
+                case IConditionalOperation or ICoalesceOperation or ISwitchExpressionOperation:
                     var result = default(Match);
-                    foreach (var arm in expression.Arms)
+                    foreach (var alternative in SyntaxFacts.Alternatives(value))
                     {
-                        result = result.Include(Trace(arm.Value, start, shared, reads, widen, held));
+                        result = result.Include(Trace(alternative, start, shared, reads, widen, held));
                         if (result.Symbol is not null)
                             break;
                     }
@@ -542,9 +536,7 @@ internal sealed class MutationRoots(
         acyclic = value switch
         {
             ILocalReferenceOperation local => IsAcyclic(local.Local),
-            IConditionalOperation conditional => IsAcyclic(conditional.WhenTrue) && IsAcyclic(conditional.WhenFalse),
-            ICoalesceOperation coalesce => IsAcyclic(coalesce.Value) && IsAcyclic(coalesce.WhenNull),
-            ISwitchExpressionOperation expression => expression.Arms.All(arm => IsAcyclic(arm.Value)),
+            IConditionalOperation or ICoalesceOperation or ISwitchExpressionOperation => SyntaxFacts.Alternatives(value).All(IsAcyclic),
             IInvocationOperation invocation => IsAcyclic(invocation.Instance)
                                                && invocation.Arguments.All(argument => IsAcyclic(argument.Value)),
             IObjectCreationOperation or IArrayCreationOperation or ICollectionExpressionOperation

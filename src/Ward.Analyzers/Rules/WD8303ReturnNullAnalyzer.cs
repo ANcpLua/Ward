@@ -90,16 +90,13 @@ public sealed class WD8303ReturnNullAnalyzer : DiagnosticAnalyzer
             case IConversionOperation conversion:
                 ReportNullOrDefault(context, conversion.Operand);
                 break;
-            case IConditionalOperation { WhenFalse: { } whenFalse } conditional:
-                ReportNullOrDefault(context, conditional.WhenTrue);
-                ReportNullOrDefault(context, whenFalse);
-                break;
-            case ISwitchExpressionOperation switchExpression:
-                foreach (var arm in switchExpression.Arms)
-                    ReportNullOrDefault(context, arm.Value);
-                break;
+            // A null on the left of ?? is never the value.
             case ICoalesceOperation coalesce:
                 ReportNullOrDefault(context, coalesce.WhenNull);
+                break;
+            case IConditionalOperation or ISwitchExpressionOperation:
+                foreach (var alternative in SyntaxFacts.Alternatives(value))
+                    ReportNullOrDefault(context, alternative);
                 break;
             // `return x = null;` and `return x ??= null;` return the assigned null.
             case ISimpleAssignmentOperation { IsRef: false } assignment:

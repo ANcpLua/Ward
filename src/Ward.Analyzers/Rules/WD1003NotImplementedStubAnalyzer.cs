@@ -29,11 +29,7 @@ public sealed class WD1003NotImplementedStubAnalyzer : WardAnalyzer {
 
     private static bool ContainsNotImplemented(IOperation? thrown, INamedTypeSymbol notImplemented) =>
         SyntaxFacts.UnwrapOperation(thrown) switch {
-            IConditionalOperation conditional => ContainsNotImplemented(conditional.WhenTrue, notImplemented) ||
-                                                 ContainsNotImplemented(conditional.WhenFalse, notImplemented),
-            ICoalesceOperation coalesce => ContainsNotImplemented(coalesce.Value, notImplemented) ||
-                                           ContainsNotImplemented(coalesce.WhenNull, notImplemented),
             IObjectCreationOperation creation => SymbolEqualityComparer.Default.Equals(creation.Type, notImplemented),
-            _ => false,
+            var value => SyntaxFacts.Alternatives(value).Any(alternative => ContainsNotImplemented(alternative, notImplemented)),
         };
 }

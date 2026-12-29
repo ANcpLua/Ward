@@ -20,15 +20,8 @@ public sealed class WD1002ExceptionWithoutMessageAnalyzer : WardAnalyzer {
 
     private static void AnalyzeThrown(IOperation? thrown, OperationAnalysisContext context) {
         thrown = SyntaxFacts.UnwrapOperation(thrown);
-        switch (thrown) {
-            case IConditionalOperation conditional:
-                AnalyzeThrown(conditional.WhenTrue, context);
-                AnalyzeThrown(conditional.WhenFalse, context);
-                return;
-            case ICoalesceOperation coalesce:
-                AnalyzeThrown(coalesce.Value, context);
-                AnalyzeThrown(coalesce.WhenNull, context);
-                return;
+        foreach (var alternative in SyntaxFacts.Alternatives(thrown)) {
+            AnalyzeThrown(alternative, context);
         }
 
         if (thrown is not IObjectCreationOperation { Type: INamedTypeSymbol type } creation ||

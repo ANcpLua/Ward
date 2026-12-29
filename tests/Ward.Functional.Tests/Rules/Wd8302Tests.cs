@@ -10914,6 +10914,9 @@ public sealed class Wd8302Tests(TestContext testContext)
                                    if (slots.Count >= 1) {|WD8302:slots[0]|} += badPrint;
                                    if (slots.Count >= 1) {|WD8302:slots[0]|} += badTuple;
                                    if (slots.Count >= 1) {|WD8302:slots[0]|} += badPair;
+                                   if (slots.Count >= 1) {|WD8302:slots[0]|} += slots.Count > 1 ? (object)1 : sealedOverride;
+                                   if (slots.Count >= 1) {|WD8302:slots[0]|} += slots.Count switch { 1 => (object)1, _ => sealedOverride };
+                                   if (slots.Count >= 1) {|WD8302:slots[0]|} += (object?)sealedOverride ?? "none";
                                    return "";
                                }
                            }
@@ -11042,6 +11045,9 @@ public sealed class Wd8302Tests(TestContext testContext)
                                        slots[0] += arr;
                                        slots[0] += act;
                                        slots[0] += "a" + n + recStruct;
+                                       slots[0] += n > 0 ? (object)n : "none";
+                                       slots[0] += n switch { 0 => (object)"none", _ => n };
+                                       slots[0] += (object?)opt ?? "none";
                                        slots[0] = $"{n}:{day}:{plainSealed}:{recStruct}:{builder}:{complex}:{range}:{index}";
                                        return slots[1];
                                    }

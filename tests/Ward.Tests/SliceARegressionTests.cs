@@ -123,6 +123,24 @@ public sealed class SliceARegressionTests(TestContext testContext) {
     }
 
     [TestMethod]
+    public async Task WD1002_And_WD1003_ReadTheArmsOfAThrownSwitchExpression() {
+        const string source = """
+            using System;
+            public static class Orders {
+                public static void Reject(int code, Exception cause) { throw code switch { 1 => new InvalidOperationException(), 2 => new InvalidOperationException("no lines"), _ => cause }; }
+                public static void Nested(int code, Exception? cause) { throw code switch { 1 => cause ?? new FormatException(), _ => new FormatException("x") }; }
+                public static void Later(int code, Exception cause) { throw code switch { 1 => cause, _ => new NotImplementedException() }; }
+            }
+            """;
+
+        var findings = await Compiler.FindingsAsync(source, testContext.CancellationToken);
+        Assert.AreSequenceEqual(["new InvalidOperationException()", "new FormatException()"], findings.Only("WD1002").Select(Code));
+        Assert.Contains("'Later'", Assert.ContainsSingle(findings.Only("WD1003")).GetMessage(CultureInfo.InvariantCulture));
+
+        static string Code(Diagnostic finding) => finding.Location.SourceTree!.GetText().ToString(finding.Location.SourceSpan);
+    }
+
+    [TestMethod]
     public async Task WD1004_SwitchAndTupleSafe_CoalesceNullForgivingConditionalCaught() {
         const string source = """
             using System;

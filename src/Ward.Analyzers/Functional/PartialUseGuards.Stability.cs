@@ -497,11 +497,9 @@ internal static partial class PartialUseGuards
                 continue;
             }
 
-            if (current is IConditionalOperation { WhenFalse: { } whenFalse } conditional)
-                return CallsUserToString(conditional.WhenTrue, forInterpolation, depth + 1)
-                       || CallsUserToString(whenFalse, forInterpolation, depth + 1);
-
-            return true;
+            var alternatives = SyntaxFacts.Alternatives(current);
+            return alternatives.IsEmpty
+                   || alternatives.Any(alternative => CallsUserToString(alternative, forInterpolation, depth + 1));
         }
     }
 

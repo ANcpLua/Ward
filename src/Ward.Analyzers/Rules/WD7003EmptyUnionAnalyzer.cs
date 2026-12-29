@@ -104,14 +104,12 @@ public sealed class WD7003EmptyUnionAnalyzer : WardAnalyzer {
         INamedTypeSymbol? union = null;
         var current = value;
         while (current.Parent is { } parent) {
-            if (parent is IParenthesizedOperation or ISwitchExpressionArmOperation) {
+            if (parent is IParenthesizedOperation) {
                 current = parent;
-            } else if (parent is IConditionalOperation conditional && (conditional.WhenTrue == current || conditional.WhenFalse == current)) {
-                current = parent;
-            } else if (parent is ISwitchExpressionOperation switchExpr && switchExpr.Value != current) {
-                current = parent;
-            } else if (parent is ICoalesceOperation coalesce && coalesce.WhenNull == current) {
-                current = parent;
+            } else if (parent is ICoalesceOperation coalesce && coalesce.Value == current) {
+                break;
+            } else if (SyntaxFacts.ChoiceOf(current) is { } choice) {
+                current = choice;
             } else if (parent is IConversionOperation conversion) {
                 if (conversion.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T }) {
                     return null;
@@ -151,12 +149,10 @@ public sealed class WD7003EmptyUnionAnalyzer : WardAnalyzer {
         var current = value;
         List<int>? tuplePath = null;
         while (current.Parent is { } parent) {
-            if (parent is IConversionOperation or ISwitchExpressionArmOperation) {
+            if (parent is IConversionOperation) {
                 current = parent;
-            } else if (parent is IConditionalOperation conditional && (conditional.WhenTrue == current || conditional.WhenFalse == current)) {
-                current = parent;
-            } else if (parent is ISwitchExpressionOperation switchExpr && switchExpr.Value != current) {
-                current = parent;
+            } else if (SyntaxFacts.ChoiceOf(current) is { } choice and not ICoalesceOperation) {
+                current = choice;
             } else if (parent is ITupleOperation tuple) {
                 var index = -1;
                 for (var i = 0; i < tuple.Elements.Length; i++) {
