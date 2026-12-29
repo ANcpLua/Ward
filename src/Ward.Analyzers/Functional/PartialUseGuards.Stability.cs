@@ -441,6 +441,10 @@ internal static partial class PartialUseGuards
             if (node is IConversionOperation conversion && IsDirectUserConversion(conversion))
                 return true;
 
+            // The conversion of what stands left of ?? is no operation of its own.
+            if (node is ICoalesceOperation coalesce && IsUserConversion(coalesce.ValueConversion))
+                return true;
+
             if (node is IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, OperatorMethod: null, Type.SpecialType: SpecialType.System_String } binary
                 && (CallsUserToString(binary.LeftOperand, false, 0) || CallsUserToString(binary.RightOperand, false, 0)))
                 return true;

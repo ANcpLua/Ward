@@ -10692,6 +10692,38 @@ public sealed class Wd8302Tests(TestContext testContext)
     }
 
     [TestMethod]
+    public Task WD8302_UserConversionOnTheLeftOfCoalesce_CanChangeTheCollection()
+    {
+        return VerifyAsync("""
+                           #nullable enable
+                           using System.Collections.Generic;
+
+                           public class Note { }
+                           public sealed class Plain : Note { }
+                           public readonly struct Clearing(List<string> list)
+                           {
+                               private readonly List<string> _list = list;
+                               public static implicit operator Note(Clearing c) { c._list.Clear(); return new Plain(); }
+                           }
+                           public readonly struct ClearingText(List<string> list)
+                           {
+                               private readonly List<string> _list = list;
+                               public static implicit operator string(ClearingText c) { c._list.Clear(); return ""; }
+                           }
+                           [Ward.FunctionalCore]
+                           public static class C
+                           {
+                               public static string A(List<string> slots, Clearing? c, Plain p) { if (slots.Count >= 1) {|WD8302:slots[0]|} += c ?? (Note)p; return ""; }
+                               public static string B(List<string> slots, ClearingText? c) { if (slots.Count >= 1) {|WD8302:slots[0]|} += c ?? "none"; return ""; }
+                               public static string D(List<string> slots, ClearingText? c) { if (slots.Count >= 1) {|WD8302:slots[0]|} = c ?? "none"; return ""; }
+                               public static string E(List<string> slots, int? c) { if (slots.Count >= 1) slots[0] += c ?? 1L; return ""; }
+                               // DateTime to DateTimeOffset is an operator too, but one of the framework.
+                               public static string F(List<System.DateTimeOffset> slots, System.DateTime? c, System.DateTimeOffset at) { if (slots.Count >= 1) slots[0] = c ?? at; return ""; }
+                           }
+                           """);
+    }
+
+    [TestMethod]
     public Task WD8302_LegacyAfter014_Reports()
     {
         // Legacy findings F1-F7 of verdict-0.14.0.md (measured 2026-12-05 with SDK 11.0.100,
