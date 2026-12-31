@@ -32,7 +32,7 @@ dotnet_diagnostic.WD2004.severity = warning
 # WD2005 Keep a void member that a contract requires synchronous. Fix: Keep the member's `void`, which the interface, base class, partial declaration or delegate requires, and remove `async` from it.
 dotnet_diagnostic.WD2005.severity = warning
 
-# WD3001 Read the time from TimeProvider. Fix: Take `TimeProvider` as a constructor parameter (register `TimeProvider.System` in DI) and call `GetUtcNow()` or `GetLocalNow()`.
+# WD3001 Read the time from TimeProvider. Fix: Take `TimeProvider` as a constructor parameter (register `TimeProvider.System` in DI) and call `GetUtcNow()` (for UTC), `GetLocalNow()` (for local time) or `GetLocalNow().Date` (for `DateTime.Today`, or `DateOnly.FromDateTime(timeProvider.GetLocalNow().DateTime)` when a `DateOnly` works).
 dotnet_diagnostic.WD3001.severity = warning
 
 # WD3002 Do not assign to a primary constructor parameter. Fix: Return a new instance instead of changing state, as in the good example.

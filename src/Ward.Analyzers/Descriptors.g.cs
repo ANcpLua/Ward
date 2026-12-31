@@ -120,11 +120,11 @@ internal static class Descriptors {
     internal static readonly DiagnosticDescriptor WD3001 = new(
         id: "WD3001",
         title: "Read the time from TimeProvider",
-        messageFormat: "{0}.{1} reads the system clock, a hidden input; call TimeProvider's {2}() (ward explain WD3001)",
+        messageFormat: "{0}.{1} reads the system clock, a hidden input; call TimeProvider's {2} (ward explain WD3001)",
         category: "HiddenState",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "`DateTime.Now`, `DateTime.UtcNow`, `DateTimeOffset.Now` and `DateTimeOffset.UtcNow`, where `System.TimeProvider` exists (.NET 8 and later). Fix: Take `TimeProvider` as a constructor parameter (register `TimeProvider.System` in DI) and call `GetUtcNow()` or `GetLocalNow()`.",
+        description: "`DateTime.Now`, `DateTime.UtcNow`, `DateTime.Today`, `DateTimeOffset.Now` and `DateTimeOffset.UtcNow`, where `System.TimeProvider` exists (.NET 8 and later, or via `Microsoft.Bcl.TimeProvider`). Fix: Take `TimeProvider` as a constructor parameter (register `TimeProvider.System` in DI) and call `GetUtcNow()` (for UTC), `GetLocalNow()` (for local time) or `GetLocalNow().Date` (for `DateTime.Today`, or `DateOnly.FromDateTime(timeProvider.GetLocalNow().DateTime)` when a `DateOnly` works).",
         helpLinkUri: "https://github.com/ANcpLua/Ward/blob/main/docs/rules/WD3001.md");
 
     /// <summary>WD3002: Do not assign to a primary constructor parameter.</summary>

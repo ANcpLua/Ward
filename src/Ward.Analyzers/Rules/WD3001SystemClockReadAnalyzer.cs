@@ -2,7 +2,7 @@ using Ward.Functional;
 
 namespace Ward.Rules;
 
-/// <summary>`DateTime.Now`, `UtcNow` and the DateTimeOffset pair where TimeProvider exists. Migrated from AL1701.</summary>
+/// <summary>`DateTime.Now`, `UtcNow`, `Today` and the DateTimeOffset pair where TimeProvider exists. Migrated from AL1701.</summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class WD3001SystemClockReadAnalyzer : WardAnalyzer {
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Descriptors.WD3001];
@@ -27,22 +27,23 @@ public sealed class WD3001SystemClockReadAnalyzer : WardAnalyzer {
         }
 
         var property = ((IPropertyReferenceOperation)context.Operation).Property;
-        var replacement = property.Name switch {
-            "Now" => "GetLocalNow",
-            "UtcNow" => "GetUtcNow",
-            _ => null,
-        };
-        if (replacement is null) {
-            return;
-        }
-
         var owner = property.ContainingType;
         var isDateTime = SymbolEqualityComparer.Default.Equals(owner, dateTime);
         if (!isDateTime && !SymbolEqualityComparer.Default.Equals(owner, dateTimeOffset)) {
             return;
         }
 
-        if (SyntaxFacts.InheritsFrom(context.ContainingSymbol.ContainingType, timeProvider)) {
+        var replacement = (isDateTime, property.Name) switch {
+            (_, "Now") => "GetLocalNow()",
+            (_, "UtcNow") => "GetUtcNow()",
+            (true, "Today") => "GetLocalNow().Date",
+            _ => null,
+        };
+        if (replacement is null) {
+            return;
+        }
+
+        if (InsideNameOf(context.Operation) || SyntaxFacts.InheritsFrom(context.ContainingSymbol.ContainingType, timeProvider)) {
             return;
         }
 
@@ -52,5 +53,15 @@ public sealed class WD3001SystemClockReadAnalyzer : WardAnalyzer {
             isDateTime ? "DateTime" : "DateTimeOffset",
             property.Name,
             replacement));
+    }
+
+    private static bool InsideNameOf(IOperation operation) {
+        for (var parent = operation.Parent; parent is not null; parent = parent.Parent) {
+            if (parent is INameOfOperation) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

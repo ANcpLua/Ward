@@ -271,8 +271,8 @@ internal static class Catalog {
             Category: "HiddenState",
             Level: Level.Warning,
             Title: "Read the time from TimeProvider",
-            Message: "{0}.{1} reads the system clock, a hidden input; call TimeProvider's {2}()",
-            Catches: "`DateTime.Now`, `DateTime.UtcNow`, `DateTimeOffset.Now` and `DateTimeOffset.UtcNow`, where `System.TimeProvider` exists (.NET 8 and later).",
+            Message: "{0}.{1} reads the system clock, a hidden input; call TimeProvider's {2}",
+            Catches: "`DateTime.Now`, `DateTime.UtcNow`, `DateTime.Today`, `DateTimeOffset.Now` and `DateTimeOffset.UtcNow`, where `System.TimeProvider` exists (.NET 8 and later, or via `Microsoft.Bcl.TimeProvider`).",
             Why: "The clock is an input that no signature shows. A test cannot set it, so tests an agent writes pass today and fail at midnight, at month end or in another time zone. `TimeProvider` makes it a parameter that `FakeTimeProvider` replaces.",
             Bad: """
                  var expired = token.ExpiresAt < DateTimeOffset.UtcNow;
@@ -281,11 +281,11 @@ internal static class Catalog {
                   var expired = token.ExpiresAt < timeProvider.GetUtcNow();   // TimeProvider from the constructor
                   """,
             Fix: [
-                "Take `TimeProvider` as a constructor parameter (register `TimeProvider.System` in DI) and call `GetUtcNow()` or `GetLocalNow()`.",
-                "Where nothing can be injected, call `TimeProvider.System.GetUtcNow()`. Both return `DateTimeOffset`; take `.UtcDateTime` where a `DateTime` is needed.",
+                "Take `TimeProvider` as a constructor parameter (register `TimeProvider.System` in DI) and call `GetUtcNow()` (for UTC), `GetLocalNow()` (for local time) or `GetLocalNow().Date` (for `DateTime.Today`, or `DateOnly.FromDateTime(timeProvider.GetLocalNow().DateTime)` when a `DateOnly` works).",
+                "Where nothing can be injected, call `TimeProvider.System.GetUtcNow()` or `TimeProvider.System.GetLocalNow()`. Pair `DateTime` conversions with the method: `GetUtcNow().UtcDateTime` for `DateTime.UtcNow` (`DateTimeKind.Utc`), `GetLocalNow().DateTime` for `DateTime.Now`, and `GetLocalNow().Date` for `DateTime.Today`; `.DateTime` and `.Date` return `DateTimeKind.Unspecified` rather than `DateTimeKind.Local` (avoid `.LocalDateTime`, which converts via `TimeZoneInfo.Local` and ignores `TimeProvider.LocalTimeZone`; only wrap with `DateTime.SpecifyKind(..., DateTimeKind.Local)` if `Local` kind is required and the provider uses the host's local zone).",
                 "To test such code, pass `FakeTimeProvider` from Microsoft.Extensions.TimeProvider.Testing.",
             ],
-            Silent: "Test projects (those that reference MSTest, xUnit, NUnit or TUnit), where the clock often feeds a host process that reads the same clock; `DateTime.Today`; `Stopwatch`; and code inside a class derived from `TimeProvider`."),
+            Silent: "Test projects (those that reference MSTest, xUnit, NUnit or TUnit), where the clock often feeds a host process that reads the same clock; `nameof(...)` expressions; `Stopwatch`; and members declared directly on a class derived from `TimeProvider` (excluding nested types)."),
         new(
             Id: "WD3002",
             OldId: "AL1000",

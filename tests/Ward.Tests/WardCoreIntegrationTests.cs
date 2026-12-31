@@ -27,6 +27,7 @@ public sealed class WardCoreIntegrationTests(TestContext testContext) {
             [Ward.FunctionalCore]
             public sealed class Core(int count) {
                 public static DateTime Clock() => DateTime.UtcNow;
+                public static DateTime Today() => DateTime.Today;
                 public static int NoMessage() => throw new InvalidOperationException();
                 public static int Stub() => throw new NotImplementedException();
                 public int MutatePrimary() { count++; return count; }
@@ -40,7 +41,7 @@ public sealed class WardCoreIntegrationTests(TestContext testContext) {
         var findings = await Compiler.FindingsAsync(source, testContext.CancellationToken);
         var ids = findings.Select(static f => f.Id).ToHashSet(StringComparer.Ordinal);
 
-        Assert.Contains("WD8102", ids, "WD8102 must report DateTime.UtcNow in core.");
+        Assert.HasCount(2, findings.Only("WD8102"), "WD8102 must report DateTime.UtcNow and DateTime.Today in core.");
         Assert.DoesNotContain("WD3001", ids, "WD3001 must not double-report inside [Ward.FunctionalCore].");
 
         Assert.Contains("WD8301", ids, "WD8301 must report throws in core.");
