@@ -40,29 +40,20 @@ public sealed class WD7002ForgottenUnionCaseAnalyzer : WardAnalyzer {
 
         var behindCast = switched is null && !union.BySubtypes
                                           && unions.GetUnionOfUpcast(statement.Value, cancellationToken) is not null;
-        var patterns = ImmutableArray.CreateBuilder<IPatternOperation>();
         foreach (var section in statement.Cases) {
             foreach (var clause in section.Clauses) {
-                if (clause is IDefaultCaseClauseOperation) {
+                if (clause is IDefaultCaseClauseOperation ||
+                    clause is IPatternCaseClauseOperation { Guard: null } label &&
+                    unions.CatchesSwitchedValue(statement.Value, label.Pattern, cancellationToken)) {
                     return;
                 }
-
-                if (clause is not IPatternCaseClauseOperation label || label.Guard is not null) {
-                    continue;
-                }
-
-                if (unions.CatchesSwitchedValue(statement.Value, label.Pattern, cancellationToken)) {
-                    return;
-                }
-
-                patterns.Add(label.Pattern);
             }
         }
 
-        var patternList = patterns.ToImmutable();
+        var cases = UnionCases.Of(union, unions.GetCases(union, cancellationToken), switched is null, context.Compilation, cancellationToken);
         List<string>? missing = null;
-        foreach (var @case in unions.GetCases(union, cancellationToken).Leaves) {
-            if (behindCast || !AnyCovers(unions, patternList, @case)) {
+        foreach (var @case in cases.Leaves) {
+            if (behindCast || !AnyUnguardedCovers(statement, cases, @case)) {
                 (missing ??= []).Add(UnionCases.Spell(@case, statement));
             }
         }
@@ -102,16 +93,6 @@ public sealed class WD7002ForgottenUnionCaseAnalyzer : WardAnalyzer {
                 string.Join(", ", missing),
                 ""));
         }
-    }
-
-    private static bool AnyCovers(UnionModel unions, ImmutableArray<IPatternOperation> patterns, ITypeSymbol @case) {
-        foreach (var pattern in patterns) {
-            if (unions.CoversCase(pattern, @case)) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private static bool AnyUnguardedCovers(ISwitchOperation statement, UnionCases union, ITypeSymbol @case) {

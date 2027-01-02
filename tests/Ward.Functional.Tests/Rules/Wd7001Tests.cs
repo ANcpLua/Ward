@@ -1906,6 +1906,54 @@ public sealed class Wd7001Tests(TestContext testContext)
                            """);
     }
 
+    // `and`, `or` and `not` mean the same under a property, in a tuple and behind `?.Value` as they do on the union itself.
+    [TestMethod]
+    public Task WD7001_LogicalPatternAwayFromTheUnionItself_IsJudgedAsAWhole()
+    {
+        return VerifyAsync("""
+                           #nullable enable
+                           public sealed record Cat;
+                           public sealed record Dog;
+                           public union Pet(Cat, Dog);
+                           public sealed record Order(Pet? Pet, int Count);
+
+                           public static class Area
+                           {
+                               public static int Property(Order order) => order switch
+                               {
+                                   { Pet: (Cat or Dog) and var known } => known.GetHashCode(),
+                                   { Pet: not { } } => 0
+                               };
+
+                               public static int Element(Pet pet, int count) => (pet, count) switch
+                               {
+                                   (not null and Cat, _) => 1,
+                                   ((Cat or Dog) and var known, _) => known.GetHashCode(),
+                                   (null, _) => 0
+                               };
+
+                               public static int Value(Pet? pet) => pet?.Value switch
+                               {
+                                   (Cat or Dog) and var known => known.GetHashCode(),
+                                   not { } => 0
+                               };
+
+                               public static int Rest(Order order) => order switch
+                               {
+                                   { Pet: Cat } => 1,
+                                   { Pet: {|WD7001:not null and var rest|} } => rest.GetHashCode(),
+                                   { Pet: null } => 0
+                               };
+
+                               public static int Others(Order order) => order switch
+                               {
+                                   { Pet: {|WD7001:not Cat|} } => 1,
+                                   { Pet: Cat } => 2
+                               };
+                           }
+                           """);
+    }
+
     private Task VerifyAsync(string source)
     {
         return WardFunctionalTestHost.VerifyRuleAsync("WD7001", source, testContext.CancellationToken);

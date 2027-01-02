@@ -203,7 +203,11 @@ public sealed class UnionModelTests(TestContext testContext)
     [DataRow("Circle(1)", false)]
     [DataRow("Circle or Square", true)]
     [DataRow("Square or Triangle", false)]
-    [DataRow("not Square", false)]
+    [DataRow("not Square", true)]
+    [DataRow("not Circle", false)]
+    [DataRow("Circle(int radius)", true)]
+    [DataRow("Circle and not { Radius: 0 }", false)]
+    [DataRow("Shape and not Square { Side: 0 }", true)]
     public void CoverageRequiresAnUnconditionalTestOfTheCase(string pattern, bool expected)
     {
         var compilation = TestCompilation.Create(Hierarchy + $$"""
@@ -215,8 +219,8 @@ public sealed class UnionModelTests(TestContext testContext)
                                                             }
                                                             """);
         var operation = compilation.GetSwitchExpression("Run");
-        Assert.AreEqual(expected, new UnionModel(compilation).CoversCase(
-            operation.Arms[0].Pattern, compilation.GetNamedType("Circle")));
+        var cases = UnionCases.Of(operation.Value, compilation, testContext.CancellationToken)!;
+        Assert.AreEqual(expected, cases.TakesCase(operation.Arms[0].Pattern, compilation.GetNamedType("Circle")) is Takes.Always);
     }
 
     private static void AssertCases(string[] expected, IEnumerable<ITypeSymbol> cases)

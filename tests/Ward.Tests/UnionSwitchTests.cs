@@ -92,12 +92,12 @@ public sealed partial class UnionSwitchTests(TestContext testContext) {
         var (a, b, c, property) = (subject.Cases[0], subject.Cases[1], subject.Cases[2], subject.Property);
         List<string> labels = [
             $"case {a}:", $"case {b} x:", $"case {c} {{ {property}: 1 }}:", $"case {a} or {b}:", $"case not {a}:", "case null:",
-            $"case {a} when n > 0:", "case { } when n > 0:", "default:",
+            $"case {a} when n > 0:", "case { } when n > 0:", "default:", $"case {c} and not {{ {property}: 1 }}:", $"case {c} {{ {property}: int }}:",
         ];
         var alone = labels.ConvertAll(label => new Method($"int M({subject.Type} v, int n) {{ switch ({subject.Input}) {{ {label} return 1; }} return 0; }}", label));
         bool[] Taken(Subject by, string value, int n) => [.. Answers(by, alone, value, n).Select(static answer => answer == "1")];
         var takesNew = subject.NewCases.Select(value => (Unguarded: Taken(subject.WithNewCase(), value, 0), Guarded: Taken(subject.WithNewCase(), value, 1))).ToList();
-        var takesCase = subject.Cases.ToDictionary(static name => name, name => new[] { 1, 99 }.SelectMany(member => new[] { 0, 1 }.Select(n => Taken(subject, subject.Value(name, member), n))).ToList());
+        var takesCase = subject.Cases.ToDictionary(static name => name, name => new[] { 1, 99 }.Select(member => Taken(subject, subject.Value(name, member), 0)).ToList());
 
         var switches = Compiling(subject, [.. Subsets(labels, 3).Select(chosen => new Method(
             $"int M({subject.Type} v, int n) {{ switch ({subject.Input}) {{ {string.Concat(chosen.Select(static label => label + " return 1; "))} }} return 0; }}",
@@ -108,8 +108,7 @@ public sealed partial class UnionSwitchTests(TestContext testContext) {
             var chosen = switches[i].Label.Split('|', StringSplitOptions.RemoveEmptyEntries).Select(label => labels.IndexOf(label)).ToList();
             var catchesAll = chosen.Exists(label => takesNew.TrueForAll(taken => taken.Unguarded[label]));
             var unguarded = chosen.FindAll(label => !labels[label].Contains(" when ") && labels[label] != "default:");
-            var forgotten = subject.Cases.Where(name => unguarded.TrueForAll(label =>
-                !new[] { 1, 99 }.All(member => Taken(subject, subject.Value(name, member), 0)[label])));
+            var forgotten = subject.Cases.Where(name => unguarded.TrueForAll(label => !takesCase[name].TrueForAll(taken => taken[label])));
             Assert.AreEqual(catchesAll ? "" : string.Join(", ", forgotten),
                 reported.TryGetValue(i, out var message) ? Forgotten().Match(message).Groups[1].Value : "", switches[i].Code);
         }

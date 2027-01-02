@@ -235,13 +235,13 @@ internal sealed class UnionModel(Compilation compilation)
     public IEnumerable<SyntaxNode> GetCatchAlls(
         IOperation value, IPatternOperation pattern, CancellationToken cancellationToken)
     {
-        return GetCatchAlls(pattern, value, GetTupleWithUnionElement(value, cancellationToken), false, cancellationToken);
+        return GetCatchAlls(pattern, value, GetTupleWithUnionElement(value, cancellationToken), cancellationToken);
     }
 
     public IEnumerable<SyntaxNode> GetSubpatternCatchAlls(
         IPatternOperation pattern, CancellationToken cancellationToken)
     {
-        return GetCatchAlls(pattern, null, null, false, cancellationToken);
+        return GetCatchAlls(pattern, null, null, cancellationToken);
     }
 
     /// <summary>
@@ -250,22 +250,24 @@ internal sealed class UnionModel(Compilation compilation)
     /// </summary>
     public bool CatchesSwitchedValue(IOperation value, IPatternOperation pattern, CancellationToken cancellationToken)
     {
-        return GetCatchAlls(pattern, value, GetTupleWithUnionElement(value, cancellationToken), true, cancellationToken)
-            .Any();
+        return IsCatchAll(pattern, GetUnionOfExpression(value, cancellationToken),
+            GetTupleWithUnionElement(value, cancellationToken), cancellationToken);
     }
 
+    // The side of an `and` and the inside of a `not` say nothing alone, so `isPart` keeps them from being judged.
     private IEnumerable<SyntaxNode> GetCatchAlls(IPatternOperation pattern,
-        IOperation? input, ITypeSymbol? tuple, bool switchedValueOnly, CancellationToken cancellationToken)
+        IOperation? input, ITypeSymbol? tuple, CancellationToken cancellationToken, bool isPart = false)
     {
-        var union = (input is not null ? GetUnionOfExpression(input, cancellationToken) : null)
-                    ?? GetUnionType(pattern.InputType, cancellationToken);
-        if (union is not null || tuple is not null)
+        var isOr = pattern is IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or };
+        if (!isPart && !isOr)
         {
-            var syntax = GetPatternSyntax(pattern);
-            if (syntax is VarPatternSyntax || IsCatchAll(pattern, union, tuple, cancellationToken))
-                yield return syntax;
+            var union = (input is not null ? GetUnionOfExpression(input, cancellationToken) : null)
+                        ?? GetUnionType(pattern.InputType, cancellationToken);
+            if (IsCatchAll(pattern, union, tuple, cancellationToken))
+                yield return GetPatternSyntax(pattern);
         }
 
+        var isLogical = pattern is IBinaryPatternOperation or INegatedPatternOperation;
         var tupleInput = pattern is IRecursivePatternOperation && input is not null
             ? ValueBeforeUpcast(input) as ITupleOperation
             : null;
@@ -274,26 +276,19 @@ internal sealed class UnionModel(Compilation compilation)
         {
             if (child is IPropertySubpatternOperation property)
             {
-                if (switchedValueOnly)
-                    continue;
-
-                foreach (var catchAll in GetCatchAlls(property.Pattern, null, null, false, cancellationToken))
+                foreach (var catchAll in GetCatchAlls(property.Pattern, null, null, cancellationToken))
                     yield return catchAll;
             }
             else if (child is IPatternOperation subpattern)
             {
-                // Logical subpatterns keep the governing value unless the left side of an and narrows it.
-                var sameInput = pattern is IBinaryPatternOperation or INegatedPatternOperation
-                                && SymbolEqualityComparer.Default.Equals(pattern.InputType, subpattern.InputType);
-                var subpatternInput = sameInput
+                var subpatternInput = isLogical
                     ? input
                     : tupleInput is not null && position < tupleInput.Elements.Length
                         ? tupleInput.Elements[position]
                         : null;
-                if (sameInput || !switchedValueOnly)
-                    foreach (var catchAll in GetCatchAlls(subpattern, subpatternInput,
-                                 sameInput ? tuple : null, switchedValueOnly, cancellationToken))
-                        yield return catchAll;
+                foreach (var catchAll in GetCatchAlls(subpattern, subpatternInput, isLogical ? tuple : null,
+                             cancellationToken, isLogical && (isPart || !isOr)))
+                    yield return catchAll;
                 position++;
             }
         }
@@ -302,14 +297,27 @@ internal sealed class UnionModel(Compilation compilation)
     private bool IsCatchAll(IPatternOperation pattern, Union? switched,
         ITypeSymbol? tuple, CancellationToken cancellationToken)
     {
+        if (switched is null && tuple is null)
+            return false;
+
+        if (GetPatternSyntax(pattern) is VarPatternSyntax)
+            return true;
+
         switch (pattern)
         {
             case IDiscardPatternOperation:
             case IDeclarationPatternOperation { MatchesNull: true }:
-            case INegatedPatternOperation:
             case IRecursivePatternOperation
                 { Syntax: RecursivePatternSyntax { Type: null, PositionalPatternClause: null, PropertyPatternClause.Subpatterns.Count: 0 } }:
                 return true;
+            case INegatedPatternOperation negated:
+                return !IsCatchAll(negated.Pattern, switched, tuple, cancellationToken);
+            case IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either:
+                return IsCatchAll(either.LeftPattern, switched, tuple, cancellationToken)
+                       || IsCatchAll(either.RightPattern, switched, tuple, cancellationToken);
+            case IBinaryPatternOperation both:
+                return IsCatchAll(both.LeftPattern, switched, tuple, cancellationToken)
+                       && IsCatchAll(both.RightPattern, switched, tuple, cancellationToken);
         }
 
         var tested = pattern switch
@@ -326,7 +334,7 @@ internal sealed class UnionModel(Compilation compilation)
             return false;
 
         if (switched is not { } union)
-            return tuple is not null && AlwaysConvertsTo(tuple, tested);
+            return AlwaysConvertsTo(tuple!, tested);
 
         // Naming the only case is explicit, also when everything converts to that case, as with object.
         var cases = GetCases(union, cancellationToken);
@@ -358,32 +366,6 @@ internal sealed class UnionModel(Compilation compilation)
             ConstantPatternSyntax constant => constant.Expression,
             _ => null
         };
-    }
-
-    public bool CoversCase(IPatternOperation pattern, ITypeSymbol caseType)
-    {
-        return pattern switch
-        {
-            ITypePatternOperation type => AlwaysConvertsTo(caseType, type.MatchedType),
-            IDeclarationPatternOperation { MatchedType: { } type }
-                => AlwaysConvertsTo(caseType, type),
-            IRecursivePatternOperation recursive
-                => AlwaysConvertsTo(caseType, recursive.MatchedType)
-                   && recursive.DeconstructionSubpatterns.All(IsUnconditionalSubpattern)
-                   && recursive.PropertySubpatterns.All(static property => IsUnconditionalSubpattern(property.Pattern)),
-            IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either
-                => CoversCase(either.LeftPattern, caseType)
-                   || CoversCase(either.RightPattern, caseType),
-            IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.And } both
-                => CoversCase(both.LeftPattern, caseType)
-                   && CoversCase(both.RightPattern, caseType),
-            _ => false
-        };
-    }
-
-    private static bool IsUnconditionalSubpattern(IPatternOperation pattern)
-    {
-        return pattern is IDiscardPatternOperation or IDeclarationPatternOperation { MatchesNull: true };
     }
 
     /// <summary>A union as a switch sees it: the type, and which of its case lists applies.</summary>
