@@ -1,6 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 
 namespace Ward.Tests;
@@ -337,5 +338,39 @@ public sealed class AsyncVoidTests(TestContext testContext) {
 
         Assert.HasCount(1, findings);
         Assert.Contains("ForEach", findings[0].GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    [TestMethod]
+    public async Task ReportsWD2005WhenDelegateUseIsInAnotherPartialFile() {
+        const string callbackFile = """
+            using System.Threading.Tasks;
+
+            public sealed partial class Poller {
+                private async void OnTick(object? state) => await Task.Delay(1);
+            }
+            """;
+
+        const string timerFile = """
+            using System;
+            using System.Threading;
+
+            public sealed partial class Poller : IDisposable {
+                private readonly Timer _timer;
+                public Poller() => _timer = new Timer(OnTick, null, 0, 1000);
+                public void Dispose() => _timer.Dispose();
+            }
+            """;
+
+        var compilation = Compiler.Compile("Poller", callbackFile)
+            .AddSyntaxTrees(CSharpSyntaxTree.ParseText(timerFile, new CSharpParseOptions(LanguageVersion.Default), path: "Poller.Timers.cs"));
+        Assert.IsEmpty(Compiler.Errors(compilation), string.Join('\n', Compiler.Errors(compilation)));
+
+        var diagnostics = await compilation.WithAnalyzers(Compiler.Analyzers)
+            .GetAnalyzerDiagnosticsAsync(testContext.CancellationToken);
+        var findings = diagnostics.Where(static d => d.Id != "WD0000").ToList();
+
+        Assert.IsEmpty(findings.Only("WD2001"), string.Join('\n', findings.Only("WD2001")));
+        var finding = Assert.ContainsSingle(findings.Only("WD2005"));
+        Assert.Contains("because the TimerCallback it is passed as requires void", finding.GetMessage(CultureInfo.InvariantCulture));
     }
 }

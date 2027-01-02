@@ -21,7 +21,7 @@ internal static class AsyncVoid {
             return null;
         }
 
-        return (symbol, RequiredBySignature(symbol) ?? RequiredByDelegate(method, symbol, model, taskType, cancellationToken));
+        return (symbol, RequiredBySignature(symbol) ?? RequiredByDelegate(symbol, model, taskType, cancellationToken));
     }
 
     public static bool IsEventHandler(IMethodSymbol method, INamedTypeSymbol? eventArgs) =>
@@ -85,43 +85,40 @@ internal static class AsyncVoid {
     }
 
     // `new Timer(OnTick)`, `button.Clicked += OnClicked` with an Action: the method group converts to a
-    // delegate that returns void, and with `Task` it no longer does (CS0407). Looked up in the enclosing type
-    // for private methods or the whole file for accessible methods. Not a requirement: an implicit conversion
-    // to `Delegate` or `object`, which takes the method's natural type, and an argument where an accessible,
-    // compatible overload takes a delegate returning Task (`Task.Run(Process)` then picks `Func<Task>`).
+    // delegate that returns void, and with `Task` it no longer does (CS0407). Looked up in every part of the
+    // enclosing type for private methods, or the whole file of each part for accessible methods. Not a
+    // requirement: an implicit conversion to `Delegate` or `object`, which takes the method's natural type, and
+    // an argument where an accessible, compatible overload takes a delegate returning Task (`Task.Run(Process)`
+    // then picks `Func<Task>`).
     private static string? RequiredByDelegate(
-        MethodDeclarationSyntax method,
         IMethodSymbol symbol,
         SemanticModel model,
         INamedTypeSymbol? taskType,
         CancellationToken cancellationToken) {
-        SyntaxNode? scope;
-        if (symbol.DeclaredAccessibility == Accessibility.Private) {
-            scope = method.Parent;
-            while (scope?.Parent is TypeDeclarationSyntax outer) {
-                scope = outer;
-            }
-        } else {
-            scope = method.SyntaxTree.GetRoot(cancellationToken);
+        var outermost = symbol.ContainingType;
+        while (outermost.ContainingType is { } outer) {
+            outermost = outer;
         }
 
-        if (scope is null) {
-            return null;
-        }
+        foreach (var part in outermost.DeclaringSyntaxReferences) {
+            var scope = symbol.DeclaredAccessibility == Accessibility.Private
+                ? part.GetSyntax(cancellationToken)
+                : part.SyntaxTree.GetRoot(cancellationToken);
+            var scopeModel = part.SyntaxTree == model.SyntaxTree ? model : model.Compilation.GetSemanticModel(part.SyntaxTree);
+            foreach (var name in scope.DescendantNodes().OfType<SimpleNameSyntax>()) {
+                if (name.Identifier.ValueText != symbol.Name) {
+                    continue;
+                }
 
-        foreach (var name in scope.DescendantNodes().OfType<SimpleNameSyntax>()) {
-            if (name.Identifier.ValueText != symbol.Name) {
-                continue;
-            }
-
-            SyntaxNode reference = name.Parent is MemberAccessExpressionSyntax access && access.Name == name ? access : name;
-            if (model.GetOperation(reference, cancellationToken) is IMethodReferenceOperation { Parent: IDelegateCreationOperation creation } target &&
-                SymbolEqualityComparer.Default.Equals(target.Method.OriginalDefinition, symbol) &&
-                creation.Type is INamedTypeSymbol { DelegateInvokeMethod: { ReturnsVoid: true } } delegateType &&
-                !(creation.IsImplicit &&
-                  (creation.Parent is IConversionOperation { Type.TypeKind: not TypeKind.Delegate } ||
-                   OverloadTakesValueDelegate(creation.Parent, delegateType, taskType, model.GetEnclosingSymbol(reference.SpanStart, cancellationToken)?.ContainingType ?? symbol.ContainingType, model.Compilation)))) {
-                return $"the {delegateType.Name} it is passed as";
+                SyntaxNode reference = name.Parent is MemberAccessExpressionSyntax access && access.Name == name ? access : name;
+                if (scopeModel.GetOperation(reference, cancellationToken) is IMethodReferenceOperation { Parent: IDelegateCreationOperation creation } target &&
+                    SymbolEqualityComparer.Default.Equals(target.Method.OriginalDefinition, symbol) &&
+                    creation.Type is INamedTypeSymbol { DelegateInvokeMethod: { ReturnsVoid: true } } delegateType &&
+                    !(creation.IsImplicit &&
+                      (creation.Parent is IConversionOperation { Type.TypeKind: not TypeKind.Delegate } ||
+                       OverloadTakesValueDelegate(creation.Parent, delegateType, taskType, scopeModel.GetEnclosingSymbol(reference.SpanStart, cancellationToken)?.ContainingType ?? symbol.ContainingType, model.Compilation)))) {
+                    return $"the {delegateType.Name} it is passed as";
+                }
             }
         }
 
