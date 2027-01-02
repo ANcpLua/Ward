@@ -89,7 +89,7 @@ jobs:
 
   doorbell:
     needs: publish
-    uses: ANcpLua/ANcpLua.NET.Sdk/.github/workflows/doorbell.yml@ff84ddc07b2fe160affa0c623227fda92a6f40be # main
+    uses: ANcpLua/ANcpLua.NET.Sdk/.github/workflows/doorbell.yml@9c410fba269f94b208cffcb9b6c96e44a2b61189 # main
     with:
       packages: ANcpLua.Ward@${{ needs.publish.outputs.version }},ANcpLua.Ward.Cli@${{ needs.publish.outputs.version }}
       targets: ANcpLua/ANcpLua.NET.Sdk
