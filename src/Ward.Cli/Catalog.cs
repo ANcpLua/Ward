@@ -351,7 +351,7 @@ internal static class Catalog {
                 "If the rule is wrong for this line, add the reason: `#pragma warning disable ID // reason`, or `Justification = \"reason\"`.",
                 "If the rule is wrong for the whole project, set its severity in `.editorconfig` with a comment above the key.",
             ],
-            Silent: "`#pragma warning restore`, a disable with a non-blank comment, a `[SuppressMessage]` or `[UnconditionalSuppressMessage]` with a non-blank `Justification` other than `\"<Pending>\"`, a disable whose IDs all opt in to experimental APIs (the opt-in is the reason): an ID that an API the file uses carries in `[Experimental(\"ID\")]`, such as `SYSLIB5001` or `OPENAI001`, or an ID with `EXP` in it (`MSTESTEXP`, `SKEXP0001`); and generated code."),
+            Silent: "`#pragma warning restore`, a disable with a non-blank comment, a disable that `#if` leaves out of the build, a `[SuppressMessage]` or `[UnconditionalSuppressMessage]` with a non-blank `Justification` other than `\"<Pending>\"`, a disable whose IDs all opt in to experimental APIs (the opt-in is the reason): an ID that an API the file uses carries in `[Experimental(\"ID\")]`, such as `SYSLIB5001` or `OPENAI001`, or an ID with `EXP` in it (`MSTESTEXP`, `SKEXP0001`); and generated code."),
         new(
             Id: "WD5001",
             OldId: "AL1306",
