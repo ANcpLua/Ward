@@ -73,8 +73,10 @@ internal static class Compiler {
     public static Task<IReadOnlyList<Diagnostic>> FindingsAsync(string source, CancellationToken cancellationToken, params MetadataReference[] references) =>
         FindingsAsync(source, LanguageVersion.Default, cancellationToken, references);
 
-    public static async Task<IReadOnlyList<Diagnostic>> FindingsAsync(string source, LanguageVersion languageVersion, CancellationToken cancellationToken, params MetadataReference[] references) {
-        var compilation = Compile("Test", source, languageVersion, references);
+    public static Task<IReadOnlyList<Diagnostic>> FindingsAsync(string source, LanguageVersion languageVersion, CancellationToken cancellationToken, params MetadataReference[] references) =>
+        FindingsAsync(Compile("Test", source, languageVersion, references), cancellationToken);
+
+    public static async Task<IReadOnlyList<Diagnostic>> FindingsAsync(Compilation compilation, CancellationToken cancellationToken) {
         var errors = Errors(compilation);
         Assert.IsEmpty(errors, $"The case does not compile:\n{string.Join('\n', errors)}");
         var diagnostics = await compilation.WithAnalyzers(Analyzers).GetAnalyzerDiagnosticsAsync(cancellationToken);
