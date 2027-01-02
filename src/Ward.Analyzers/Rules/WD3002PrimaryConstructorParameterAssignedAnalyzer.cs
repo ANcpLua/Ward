@@ -55,6 +55,12 @@ public sealed class WD3002PrimaryConstructorParameterAssignedAnalyzer : WardAnal
             return;
         }
 
+        // `new ReadOnlySpan<int>(ref start)`: an `in` or `ref readonly` parameter takes `ref` and only reads.
+        if (context.SemanticModel.GetOperation(argument, context.CancellationToken) is
+            IArgumentOperation { Parameter.RefKind: RefKind.In or RefKind.RefReadOnlyParameter }) {
+            return;
+        }
+
         if (context.SemanticModel.GetOperation(argument.Expression, context.CancellationToken) is { } value) {
             Check(value, context.ReportDiagnostic, context.CancellationToken);
         }

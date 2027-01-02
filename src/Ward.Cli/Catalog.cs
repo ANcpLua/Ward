@@ -306,7 +306,7 @@ internal static class Catalog {
                 "Return a new instance instead of changing state, as in the good example.",
                 "Where state has to change, declare a field from the parameter, `private int _current = start;`, and write the field.",
             ],
-            Silent: "Parameters of ordinary constructors and methods."),
+            Silent: "Parameters of ordinary constructors and methods, and a `ref` argument for an `in` or `ref readonly` parameter (`new ReadOnlySpan<int>(ref start)`), which only reads."),
         new(
             Id: "WD4001",
             OldId: "AL1506",
