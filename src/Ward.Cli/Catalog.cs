@@ -147,7 +147,7 @@ internal static class Catalog {
                 "Assign the result and handle the failure: return it, match it, or map it into the caller's result.",
                 "If dropping the failure is right, write `_ = orders.Cancel(orderId);` so the choice is visible.",
             ],
-            Silent: "`_ = Call();`; a result that is assigned, returned, passed on or matched; a lambda's expression body (`() => r.Then(null!)` in a throw assertion); and a tap that returns the value it was called on (`result.ThenDo(...)`, `ElseDoAsync`, `Tap…`, `Inspect…`), which the caller still holds."),
+            Silent: "`_ = Call();`; a result that is assigned, returned, passed on or matched; a lambda's expression body (`() => r.Then(null!)` in a throw assertion); and a tap that returns the value it was called on (`result.ThenDo(...)`, `ElseDoAsync`, `Tap…`, `Inspect…`). The caller still holds `result`; in a chain from a fresh call (`orders.Cancel(orderId).ThenDo(log);`) nobody does, and a failure that no tap handles is lost without a finding."),
         new(
             Id: "WD2001",
             OldId: "AL1300",
