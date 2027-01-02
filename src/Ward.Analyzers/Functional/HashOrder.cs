@@ -123,7 +123,7 @@ internal static class HashOrder
     public static bool LetsOrderOut(IOperation source, Compilation compilation)
     {
         var current = source;
-        // The pairs of a dictionary have distinct keys, until a chain changes the elements.
+        // The pairs of a dictionary have distinct keys, until a chain changes the elements; Where only drops some.
         var distinctKeys = IsHashOrdered(source.Type, out var sourceType, out _) && IsDictionary(sourceType);
         for (var step = 0; step < 64; step++)
         {
@@ -141,7 +141,7 @@ internal static class HashOrder
                             return true;
                         case Use.Chain when argument.Parent is { } chain:
                             current = chain;
-                            distinctKeys = false;
+                            distinctKeys = distinctKeys && chain is IInvocationOperation { TargetMethod.Name: "Where" };
                             continue;
                         default:
                             return IsEnumerableOutside(current.Type);

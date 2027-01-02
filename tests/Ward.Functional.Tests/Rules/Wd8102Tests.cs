@@ -1654,6 +1654,28 @@ public sealed class Wd8102Tests(TestContext testContext)
                            """);
     }
 
+    [TestMethod]
+    public Task WD8102_FilteredDictionaryOrderedByItsKey_NoReport()
+    {
+        return VerifyAsync("""
+                           using System;
+                           using System.Collections.Generic;
+                           using System.Collections.Immutable;
+                           using System.Linq;
+
+                           [Ward.FunctionalCore]
+                           public static class Prices
+                           {
+                               public static ImmutableArray<KeyValuePair<string, int>> Positive(ImmutableDictionary<string, int> prices)
+                                   => [.. prices.Where(pair => pair.Value > 0).OrderBy(pair => pair.Key, StringComparer.Ordinal)];
+
+                               public static ImmutableArray<KeyValuePair<string, int>> Renamed(ImmutableDictionary<string, int> prices)
+                                   => [.. {|WD8102:prices|}.Select(pair => new KeyValuePair<string, int>("same", pair.Value))
+                                       .Where(pair => pair.Value > 0).OrderBy(pair => pair.Key, StringComparer.Ordinal)];
+                           }
+                           """);
+    }
+
     private Task VerifyAsync(string source)
     {
         return WardFunctionalTestHost.VerifyRuleAsync("WD8102", source, testContext.CancellationToken);
