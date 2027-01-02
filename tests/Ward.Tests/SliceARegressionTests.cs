@@ -488,6 +488,26 @@ public sealed class SliceARegressionTests(TestContext testContext) {
     }
 
     [TestMethod]
+    public async Task WD3002_RefArgumentThatIsOnlyRead_IsNotReported() {
+        const string source = """
+            using System;
+
+            public sealed class Reader(int start) {
+                public int Length() => new ReadOnlySpan<int>(ref start).Length;
+                public int Next() => Peek(ref start) + Look(ref start);
+                public void Write() => Bump(ref start);
+
+                private static int Peek(ref readonly int value) => value;
+                private static int Look(in int value) => value;
+                private static void Bump(ref int value) => value++;
+            }
+            """;
+
+        var finding = Assert.ContainsSingle((await Compiler.FindingsAsync(source, testContext.CancellationToken)).Only("WD3002"));
+        Assert.AreEqual(5, finding.Location.GetLineSpan().StartLinePosition.Line);
+    }
+
+    [TestMethod]
     public async Task WD4002_EmptyComments_PatternExperimentals_AndCheckIdEdgeCases() {
         const string source = """
             using System.Diagnostics.CodeAnalysis;
