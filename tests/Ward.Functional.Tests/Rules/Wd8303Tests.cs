@@ -1102,6 +1102,33 @@ public sealed class Wd8303Tests(TestContext testContext)
                            """);
     }
 
+    [TestMethod]
+    public Task WD8303_NullableThatAReturnedDelegateOrInterfaceTakes_NoReport()
+    {
+        return VerifyAsync("""
+                           #nullable enable
+                           using System;
+                           using System.Collections.Generic;
+
+                           [Ward.FunctionalCore]
+                           public static class Combinators
+                           {
+                               public static Func<string?, int> Measure() => static text => text is null ? 0 : text.Length;
+
+                               public static IComparer<string?> Order() => StringComparer.Ordinal;
+
+                               public static Func<int?, IReadOnlyList<string>> Nested() => static number => [];
+
+                               public static Func<string?, string{|WD8303:?|}> Echo() => static text => text;
+
+                               // The function that is passed in takes the null, so the returned one gives it.
+                               public static Func<Func<string{|WD8303:?|}, int>, int> Callback() => static use => use("");
+
+                               public static Func<string?, int>{|WD8303:?|} Missing() => static text => 0;
+                           }
+                           """);
+    }
+
     private Task VerifyAsync(string source)
     {
         return WardFunctionalTestHost.VerifyRuleAsync("WD8303", source, testContext.CancellationToken);

@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Linq;
+using System.Threading;
 using Ward.Functional;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -54,7 +55,22 @@ public sealed class WD8303ReturnNullAnalyzer : DiagnosticAnalyzer
             return;
 
         foreach (var nullable in resultType.DescendantNodesAndSelf().OfType<NullableTypeSyntax>())
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD8303, nullable.QuestionToken.GetLocation()));
+            if (!IsInput(nullable, resultType, context.SemanticModel, context.CancellationToken))
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD8303, nullable.QuestionToken.GetLocation()));
+    }
+
+    // What a returned Func<string?, int> or IComparer<string?> takes is no missing result. What it hands to a function
+    // that it takes is one: in Func<Func<string?, int>, int> the two `in` make an output.
+    private static bool IsInput(SyntaxNode type, SyntaxNode resultType, SemanticModel model, CancellationToken cancellationToken)
+    {
+        var isInput = false;
+        for (var node = type; node != resultType && node.Parent is { } parent; node = parent)
+            if (parent is TypeArgumentListSyntax { Parent: GenericNameSyntax generic } list
+                && model.GetSymbolInfo(generic, cancellationToken).Symbol is INamedTypeSymbol named
+                && named.TypeParameters[list.Arguments.IndexOf((TypeSyntax)node)].Variance == VarianceKind.In)
+                isInput = !isInput;
+
+        return isInput;
     }
 
     private static void AnalyzeNullForgiving(SyntaxNodeAnalysisContext context)
