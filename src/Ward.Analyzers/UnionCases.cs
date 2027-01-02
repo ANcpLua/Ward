@@ -190,10 +190,11 @@ internal sealed class UnionCases {
     /// <summary>A case as a valid C# pattern type at an operation: unwraps `Nullable&lt;T&gt;` (CS8116) and writes tuples as `ValueTuple&lt;...&gt;` (since `(T1, T2)` is parsed as a positional pattern, CS8129).</summary>
     public static string Spell(ITypeSymbol type, IOperation at) {
         type = ImmutableCollections.UnwrapNullable(type)!;
-        if (type is INamedTypeSymbol { IsTupleType: true, TupleUnderlyingType: { } underlying }) {
+        if (type is INamedTypeSymbol { IsTupleType: true } tuple) {
+            var underlying = tuple.TupleUnderlyingType ?? tuple; // Null for a tuple without element names.
             var args = new string[underlying.TypeArguments.Length];
             for (var i = 0; i < args.Length; i++) {
-                args[i] = Spell(underlying.TypeArguments[i], at);
+                args[i] = underlying.TypeArguments[i].ToMinimalDisplayString(at.SemanticModel!, NullableFlowState.NotNull, at.Syntax.SpanStart);
             }
 
             var prefix = at.SemanticModel!.LookupNamespacesAndTypes(at.Syntax.SpanStart, name: "ValueTuple")
