@@ -865,7 +865,7 @@ internal static class Catalog {
                 "Return `Ward.Option<T>` (or `Ward.Result<T, TError>` / a domain union) instead of `T?` and `null`.",
                 "Replace `!` with a pattern check that handles the missing case.",
             ],
-            Silent: "Types outside `[Ward.FunctionalCore]`."),
+            Silent: "Types outside `[Ward.FunctionalCore]`, and a `?` on what a returned delegate or interface takes through an `in` type parameter (`Func<string?, int>`, `IComparer<string?>`)."),
         new(
             Id: "WD8304",
             OldId: "",
