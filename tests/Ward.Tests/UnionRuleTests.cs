@@ -220,6 +220,31 @@ public sealed class UnionRuleTests(TestContext testContext) {
         Assert.Contains("Pet", wd7003[2].GetMessage(CultureInfo.InvariantCulture));
     }
 
+    [TestMethod]
+    public async Task ATupleCaseIsSpelledAsAPatternThatCompiles() {
+        const string source = """
+            using System;
+
+            public union Reading((int?, string), bool);
+            public union Nested((int, (double?, string)), bool);
+
+            public static class C {
+                public static int Plain(Reading r) => r switch { bool => 1, _ => 0 };
+                public static int Deep(Nested n) => n switch { bool => 1, _ => 0 };
+
+                // The advice below, pasted.
+                public static int PlainFixed(Reading r) => r switch { bool => 1, ValueTuple<int?, string> or null => 0 };
+                public static int DeepFixed(Nested n) => n switch { bool => 1, ValueTuple<int, (double?, string)> or null => 0 };
+            }
+            """;
+
+        var messages = (await Compiler.FindingsAsync(source, testContext.CancellationToken)).Only("WD7001")
+            .Select(static finding => finding.GetMessage(CultureInfo.InvariantCulture)).ToArray();
+        Assert.HasCount(2, messages);
+        Assert.Contains("write what it stands for: ValueTuple<int?, string> or null", messages[0]);
+        Assert.Contains("write what it stands for: ValueTuple<int, (double?, string)> or null", messages[1]);
+    }
+
     private Task<string> Report(string member) => ReportAsync(Types + "static class C { " + member + " }");
 
     /// <summary>The rule and the text it points at, one line per finding of the union rules.</summary>
