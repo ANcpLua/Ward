@@ -1081,6 +1081,320 @@ public sealed class Wd7002Tests(TestContext testContext)
                            """);
     }
 
+    [TestMethod]
+    [DataRow("Customer value", "value", "case not { IsVip: true }:")]
+    [DataRow("Customer value", "(object)value", "case not Customer { IsVip: true }:")]
+    [DataRow("Order value", "value", "case { Customer: not { IsVip: true } }:")]
+    [DataRow("Order value", "(object)value", "case Order { Customer: not { IsVip: true } }:")]
+    public Task WD7002_NegatedPartialPropertyPatternIsNoCatchAll_Reports(string parameter, string input, string label)
+    {
+        return VerifyAsync($$"""
+                             public closed record Customer(bool IsVip);
+                             public sealed record Person(bool IsVip) : Customer(IsVip);
+                             public sealed record Company(bool IsVip) : Customer(IsVip);
+                             public closed record Order(Customer Customer);
+                             public sealed record OnlineOrder(Customer Customer) : Order(Customer);
+                             public sealed record StoreOrder(Customer Customer) : Order(Customer);
+
+                             public static class Pricing
+                             {
+                                 public static decimal Rate({{parameter}})
+                                 {
+                                     {|WD7002:switch|} ({{input}})
+                                     {
+                                         {{label}} return 0m;
+                                     }
+
+                                     return 0.1m;
+                                 }
+                             }
+                             """);
+    }
+
+    [TestMethod]
+    [DataRow("Customer value", "value", "case { Name: var name }:")]
+    [DataRow("Customer value", "(object)value", "case Customer { Name: var name }:")]
+    public Task WD7002_UnconditionalPropertyPatternIsCatchAll_NoReport(string parameter, string input, string label)
+    {
+        return VerifyAsync($$"""
+                             public closed record Customer(string Name);
+                             public sealed record Person(string Name) : Customer(Name);
+                             public sealed record Company(string Name) : Customer(Name);
+
+                             public static class Naming
+                             {
+                                 public static int Label({{parameter}})
+                                 {
+                                     switch ({{input}})
+                                     {
+                                         {{label}} return name.Length;
+                                     }
+
+                                     return 0;
+                                 }
+                             }
+                             """);
+    }
+
+    [TestMethod]
+    [DataRow("Pet value", "((IUnion)value)", "case IUnion:")]
+    [DataRow("Pet value", "((IUnion)value)", "case { }:")]
+    [DataRow("Pet value", "((object)value)", "case IUnion:")]
+    [DataRow("Pet value", "((object)value)", "case System.ValueType:")]
+    [DataRow("Text value", "((IUnion)value)", "case IUnion:")]
+    [DataRow("Text value", "((IUnion)value)", "case { }:")]
+    [DataRow("Two value", "((IUnion)value)", "case IUnion:")]
+    [DataRow("Two value", "((object)value)", "case IUnion:")]
+    public Task WD7002_UpcastUnionWrapperCatchAllBelongsToWD7001_NoReport(string parameter, string input, string label)
+    {
+        return VerifyAsync($$"""
+                             #nullable enable
+                             using System.Runtime.CompilerServices;
+
+                             public sealed record Cat;
+                             public sealed record Dog;
+                             public union Pet(Cat, Dog);
+                             public union Two(IUnion, string);
+
+                             [Union]
+                             public sealed class Text : IUnion
+                             {
+                                 public Text(string s) => Value = s;
+                                 public Text(int i) => Value = i;
+                                 public object? Value { get; }
+                             }
+
+                             public static class Wrapper
+                             {
+                                 public static int Tag({{parameter}})
+                                 {
+                                     switch ({{input}})
+                                     {
+                                         {{label}} return 1;
+                                     }
+
+                                     return 0;
+                                 }
+                             }
+                             """);
+    }
+
+    [TestMethod]
+    [DataRow("Pet value", "((IUnion)value)", "case not IUnion:")]
+    [DataRow("Pet value", "((IUnion)value)", "case not { }:")]
+    [DataRow("Pet value", "((object)value)", "case not IUnion:")]
+    [DataRow("Pet value", "((object)value)", "case not System.ValueType:")]
+    [DataRow("Text value", "((IUnion)value)", "case not IUnion:")]
+    [DataRow("Text value", "((IUnion)value)", "case not { }:")]
+    [DataRow("Two value", "value", "case IUnion:")]
+    [DataRow("Two value", "((IUnion)value)", "case not IUnion:")]
+    public Task WD7002_ImpossibleNegationOnUpcastUnionWrapperIsNoCatchAll_Reports(string parameter, string input, string label)
+    {
+        return VerifyAsync($$"""
+                             #nullable enable
+                             using System.Runtime.CompilerServices;
+
+                             public sealed record Cat;
+                             public sealed record Dog;
+                             public union Pet(Cat, Dog);
+                             public union Two(IUnion, string);
+
+                             [Union]
+                             public sealed class Text : IUnion
+                             {
+                                 public Text(string s) => Value = s;
+                                 public Text(int i) => Value = i;
+                                 public object? Value { get; }
+                             }
+
+                             public static class Wrapper
+                             {
+                                 public static int Tag({{parameter}})
+                                 {
+                                     {|WD7002:switch|} ({{input}})
+                                     {
+                                         {{label}} return 1;
+                                     }
+
+                                     return 0;
+                                 }
+                             }
+                             """);
+    }
+
+    [TestMethod]
+    [DataRow("Pet value", "((IUnion)value)", "case { Value: Cat }:", "case { Value: Dog }:")]
+    [DataRow("Pet value", "((IUnion)value)", "case IUnion { Value: Cat }:", "case IUnion { Value: Dog }:")]
+    [DataRow("Pet value", "((object)value)", "case Pet { Value: Cat }:", "case Pet { Value: Dog }:")]
+    [DataRow("Pet value", "((object)value)", "case IUnion { Value: Cat }:", "case IUnion { Value: Dog }:")]
+    [DataRow("Text value", "((IUnion)value)", "case { Value: string }:", "case { Value: int }:")]
+    public Task WD7002_UpcastUnionWrapperReadingValueCoversAllCases_NoReport(
+        string parameter, string input, string firstLabel, string secondLabel)
+    {
+        return VerifyAsync($$"""
+                             #nullable enable
+                             using System.Runtime.CompilerServices;
+
+                             public sealed record Cat(int Age);
+                             public sealed record Dog(int Age);
+                             public union Pet(Cat, Dog);
+
+                             [Union]
+                             public sealed class Text : IUnion
+                             {
+                                 public Text(string s) => Value = s;
+                                 public Text(int i) => Value = i;
+                                 public object? Value { get; }
+                             }
+
+                             public static class Wrapper
+                             {
+                                 public static int Tag({{parameter}})
+                                 {
+                                     switch ({{input}})
+                                     {
+                                         {{firstLabel}} return 1;
+                                         {{secondLabel}} return 2;
+                                     }
+
+                                     return 0;
+                                 }
+                             }
+                             """);
+    }
+
+    [TestMethod]
+    [DataRow("((IUnion)value)", "case { Value: Cat }: return 1;", "Dog", "")]
+    [DataRow("((object)value)", "case Pet { Value: Cat }: return 1;", "Dog", "")]
+    [DataRow("((IUnion)value)", "case { Value: Cat { Age: 1 } }: return 1;", "Cat, Dog", "")]
+    [DataRow("((object)value)", "case Cat: return 1; case Dog: return 2;", "Cat, Dog",
+        "; switch on the union value itself, because behind the cast the labels test the union and not the case it holds")]
+    [DataRow("((object)value)", "case Pet { Value: Cat }: return 1; case Dog: return 2;", "Dog",
+        "; switch on the union value itself, because behind the cast the labels test the union and not the case it holds")]
+    [DataRow("((object)value)", "case Cat { Age: 1 }: return 1;", "Cat, Dog",
+        "; switch on the union value itself, because behind the cast the labels test the union and not the case it holds")]
+    [DataRow("((object)value)", "case Animal: return 1;", "Cat, Dog",
+        "; switch on the union value itself, because behind the cast the labels test the union and not the case it holds")]
+    public Task WD7002_UpcastUnionWrapperReadingValueReportsOnlyUncoveredCases_Reports(
+        string input, string cases, string expectedMissing, string expectedSuffix)
+    {
+        return WardFunctionalTestHost.VerifyRuleAsync("WD7002", $$"""
+                             #nullable enable
+                             using System.Runtime.CompilerServices;
+
+                             public abstract record Animal;
+                             public sealed record Cat(int Age) : Animal;
+                             public sealed record Dog(int Age) : Animal;
+                             public union Pet(Cat, Dog);
+
+                             public static class Wrapper
+                             {
+                                 public static int Tag(Pet value)
+                                 {
+                                     {|#0:switch|} ({{input}})
+                                     {
+                                         {{cases}}
+                                     }
+
+                                     return 0;
+                                 }
+                             }
+                             """, testContext.CancellationToken,
+            new DiagnosticResult("WD7002", DiagnosticSeverity.Warning)
+                .WithLocation(0)
+                .WithArguments("Pet", expectedMissing, expectedSuffix));
+    }
+
+    /// <summary>The label reads the case out of the union, also where the union's own type is one of its cases.</summary>
+    [TestMethod]
+    [DataRow("Two", "case IUnion { Value: string }: return 1;", "IUnion")]
+    [DataRow("Node", "case Node { Value: Leaf }: return 1;", "Node")]
+    public Task WD7002_ValueReadBehindACast_NeedsNoWordAboutTheCast_Reports(string union, string label, string missing)
+    {
+        return WardFunctionalTestHost.VerifyRuleAsync("WD7002", $$"""
+                             #nullable enable
+                             using System.Runtime.CompilerServices;
+
+                             public sealed record Leaf;
+                             public union Two(IUnion, string);
+                             public union Node(Leaf, Node);
+
+                             public static class Holder
+                             {
+                                 public static int Tag({{union}} value)
+                                 {
+                                     {|#0:switch|} ((object)value)
+                                     {
+                                         {{label}}
+                                     }
+
+                                     return 0;
+                                 }
+                             }
+                             """, testContext.CancellationToken,
+            new DiagnosticResult("WD7002", DiagnosticSeverity.Warning)
+                .WithLocation(0)
+                .WithArguments(union, missing, ""));
+    }
+
+    [TestMethod]
+    [DataRow("case 1: return 1; case string: return 2;")]
+    [DataRow("case > 0: return 1;")]
+    public Task WD7002_ValueOfACaseBehindACast_SaysThatItAsksTheUnion_Reports(string cases)
+    {
+        return WardFunctionalTestHost.VerifyRuleAsync("WD7002", $$"""
+                             public union Id(int, string);
+
+                             public static class Ids
+                             {
+                                 public static int Tag(Id value)
+                                 {
+                                     {|#0:switch|} ((object)value)
+                                     {
+                                         {{cases}}
+                                     }
+
+                                     return 0;
+                                 }
+                             }
+                             """, testContext.CancellationToken,
+            new DiagnosticResult("WD7002", DiagnosticSeverity.Warning)
+                .WithLocation(0)
+                .WithArguments("Id", "int, string",
+                    "; switch on the union value itself, because behind the cast the labels test the union and not the case it holds"));
+    }
+
+    /// <summary>Without a cast <c>IUnion</c> is the case that <c>Two</c> holds, and its <c>Value</c> is that union's.</summary>
+    [TestMethod]
+    [DataRow("case IUnion { Value: IUnion }: return 1;")]
+    [DataRow("case IUnion { Value: not null }: return 1;")]
+    public Task WD7002_ValueOfAUnionHeldAsACase_CoversOnlyAPartOfIt_Reports(string label)
+    {
+        return WardFunctionalTestHost.VerifyRuleAsync("WD7002", $$"""
+                             #nullable enable
+                             using System.Runtime.CompilerServices;
+
+                             public union Two(IUnion, string);
+
+                             public static class Holder
+                             {
+                                 public static int Tag(Two value)
+                                 {
+                                     {|#0:switch|} (value)
+                                     {
+                                         {{label}}
+                                         case string: return 2;
+                                     }
+
+                                     return 0;
+                                 }
+                             }
+                             """, testContext.CancellationToken,
+            new DiagnosticResult("WD7002", DiagnosticSeverity.Warning)
+                .WithLocation(0)
+                .WithArguments("Two", "IUnion", ""));
+    }
+
     private Task VerifyAsync(string source)
     {
         return WardFunctionalTestHost.VerifyRuleAsync("WD7002", source, testContext.CancellationToken);

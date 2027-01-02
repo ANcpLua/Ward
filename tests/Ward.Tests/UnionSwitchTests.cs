@@ -21,7 +21,7 @@ public sealed partial class UnionSwitchTests(TestContext testContext) {
         public sealed record Bird(string Name, int Age) : INamed;
         public union Pet(Cat, Dog, Fish/*, Bird*/);
         """, "new {0}(\"a\", {1})", "default(Pet)",
-        ["INamed", "INamed x", "INamed { Name: _ }", "INamed { Name: \"b\" }", "{ Value: _ }", "{ Value: Cat }", "{ Value: not null }"]);
+        ["INamed", "INamed x", "INamed { Name: _ }", "INamed { Name: \"b\" }", "{ Value: _ }", "{ Value: Cat }", "{ Value: not null }", "System.Runtime.CompilerServices.IUnion", "System.ValueType"]);
 
     private static readonly Subject s_shape = new("Shape", "v", "Id", ["Circle", "Square", "Line"], ["new Triangle(1, 1)", "new Triangle(99, 1)", "new Triangle(-1, 1)"], """
         public closed record Shape(int Id);
@@ -37,8 +37,17 @@ public sealed partial class UnionSwitchTests(TestContext testContext) {
         s_pet, s_pet with { Type = "Pet?", Nothing = "null" }, s_pet with { Input = "v.Value" }, s_shape, s_shape with { Type = "Shape?", Nothing = "null" },
     }.Select(static subject => new object[] { subject });
 
+    /// <summary>The same, plus an upcast union wrapper, an upcast closed class, and Value read through IUnion, which go through UnionModel.</summary>
+    public static IEnumerable<object[]> CatchAllHeads => new[] {
+        s_pet, s_pet with { Type = "Pet?", Nothing = "null" }, s_pet with { Input = "v.Value" },
+        s_pet with { Input = "((System.Runtime.CompilerServices.IUnion)v).Value" },
+        s_pet with { Input = "((object)v)" },
+        s_shape, s_shape with { Type = "Shape?", Nothing = "null" },
+        s_shape with { Input = "((object)v)" },
+    }.Select(static subject => new object[] { subject });
+
     [TestMethod]
-    [DynamicData(nameof(Heads))]
+    [DynamicData(nameof(CatchAllHeads))]
     public async Task CatchAll_IsReported_ExactlyWhenTheArmTakesANewCase(Subject subject) {
         var arms = Compiling(subject, [.. Patterns(subject).SelectMany(static pattern => new[] { pattern, pattern + " when n > 0" }).Select(arm => Expression(subject, arm))]);
         Assert.IsGreaterThan(300, arms.Count);
@@ -50,6 +59,60 @@ public sealed partial class UnionSwitchTests(TestContext testContext) {
         for (var i = 0; i < arms.Count; i++) {
             Assert.AreEqual(answers.TrueForAll(answer => answer[i] == "1") && !arms[i].Label.Contains(" when "), reported.ContainsKey(i), arms[i].Code);
         }
+    }
+
+    /// <summary>A union as a member of something else, and the ways an arm can look at it there.</summary>
+    public static IEnumerable<object[]> PlaceHeads => new[] { s_pet, s_pet with { Type = "Pet?" }, s_shape }
+        .Select(static subject => new object[] { subject with { Source = $"{subject.Source} public sealed record Order(int Total, {subject.Type} Held); public sealed record Box(Order Order);" } });
+
+    /// <summary>An arm over an order of 1, or of the number that follows it, where # stands for a pattern over the union.</summary>
+    private static readonly (string Arm, int Total)[] s_places = [
+        ("{ Held: # }", 1), ("not { Held: # }", 1), ("not not { Held: # }", 1), ("Order(_, #)", 1), ("(1, #)", 1), ("not (1, #)", 1),
+        ("{ Total: 1, Held: # }", 1), ("not { Total: 1, Held: # }", 1), ("{ Total: 1 } and { Held: # }", 1), ("{ Total: 1 } or { Held: # }", 2),
+        ("{ Held: # } and { Held: CASE }", 1), ("{ Held: not CASE } and { Held: # }", 1), ("{ Held: # } or { Held: CASE }", 1), ("not ({ Held: # } or { Held: CASE })", 1),
+    ];
+
+    /// <summary>A `not` beside an `and`, whose other side can leave only orders without a union or only some of them.</summary>
+    private static readonly (string Arm, int Total)[] s_unclearPlaces = [
+        ("not { Held: # } and null", 1), ("not { Held: # } and { Total: 1 }", 1), ("not { Held: # } and Order(_, CASE)", 1), ("not (_, #) and { Held: CASE }", 1),
+        ("not { Held: # } and { Held: CASE }", 1), ("not { Held: # } and not { Held: CASE }", 1), ("{ Total: 2 } and not { Held: # }", 2),
+    ];
+
+    [TestMethod]
+    [DynamicData(nameof(PlaceHeads))]
+    public async Task CatchAllAtAMember_IsReported_ExactlyWhenTheArmTakesANewCase(Subject subject) {
+        var arms = await ArmsAsync(subject, s_places);
+        Assert.IsGreaterThan(800, arms.Count);
+        var wrong = arms.FindAll(static arm => arm.TakesNewCase != arm.IsReported);
+        Assert.AreEqual("", string.Join('\n', wrong.Take(40).Select(static arm => arm.Code)), $"{wrong.Count} of {arms.Count}");
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(PlaceHeads))]
+    public async Task CatchAllAtAMember_BesideAnAnd_IsNoFalseAlarm(Subject subject) {
+        var arms = await ArmsAsync(subject, s_unclearPlaces);
+        Assert.IsGreaterThan(300, arms.Count);
+        var wrong = arms.FindAll(static arm => arm.IsReported && !arm.TakesNewCase);
+        Assert.AreEqual("", string.Join('\n', wrong.Take(40).Select(static arm => arm.Code)), $"{wrong.Count} of {arms.Count}");
+    }
+
+    /// <summary>Each arm around each pattern, over the order and over a box with it: what the program does and what WD7001 says.</summary>
+    private async Task<List<(string Code, bool TakesNewCase, bool IsReported)>> ArmsAsync(Subject subject, (string Arm, int Total)[] places) {
+        var patterns = Patterns(subject).FindAll(static pattern => !pattern.Contains(" or ") && !pattern.Contains(" and "));
+        List<(Method Method, int Total)> arms = [.. places.SelectMany(place => patterns.SelectMany(pattern => {
+            var arm = place.Arm.Replace("#", pattern).Replace("CASE", subject.Cases[0]);
+            return new[] {
+                (new Method($"int M({subject.Type} v, int n) => new Order(n, v) switch {{ {arm} => 1 }};", arm), place.Total),
+                (new Method($"int M({subject.Type} v, int n) => new Box(new Order(n, v)) switch {{ {{ Order: {arm} }} => 1 }};", arm), place.Total),
+            };
+        }))];
+        var methods = Compiling(subject, arms.ConvertAll(static arm => arm.Method));
+        var totals = arms.ToLookup(static arm => arm.Method, static arm => arm.Total);
+        var findings = await Compiler.FindingsAsync(Source(subject, methods), testContext.CancellationToken);
+        var reported = findings.Only("WD7001").Select(static finding => Place(finding).Method).ToHashSet();
+        var answers = new[] { 1, 2 }.ToDictionary(static total => total,
+            total => subject.NewCases.Select(value => Answers(subject.WithNewCase(), methods, value, total)).ToList());
+        return [.. methods.Select((method, i) => (method.Code, answers[totals[method].First()].TrueForAll(answer => answer[i] == "1"), reported.Contains(i)))];
     }
 
     [TestMethod]
@@ -87,7 +150,7 @@ public sealed partial class UnionSwitchTests(TestContext testContext) {
     }
 
     [TestMethod]
-    [DynamicData(nameof(Heads))]
+    [DynamicData(nameof(CatchAllHeads))]
     public async Task ForgottenCases_AreNamed_ExactlyWhenNoLabelIsAboutThem(Subject subject) {
         var (a, b, c, property) = (subject.Cases[0], subject.Cases[1], subject.Cases[2], subject.Property);
         List<string> labels = [

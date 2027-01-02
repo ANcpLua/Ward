@@ -195,17 +195,18 @@ public sealed class UnionRuleTests(TestContext testContext) {
         var findings = await Compiler.FindingsAsync(source, testContext.CancellationToken, externalCustomUnion);
 
         var wd7001 = findings.Only("WD7001").Select(static f => f.GetMessage(CultureInfo.InvariantCulture).Split(" (ward")[0]).ToArray();
-        Assert.HasCount(7, wd7001, string.Join('\n', wd7001));
-        Assert.Contains("what the other arms leave of Order", wd7001[0]);
-        Assert.Contains("write what it stands for: int or null", wd7001[1]);
-        Assert.DoesNotContain("int?", wd7001[1]);
-        Assert.Contains("write what it stands for: ValueTuple<int, string> or null", wd7001[2]);
-        Assert.DoesNotContain("Code", wd7001[2]);
-        Assert.DoesNotContain("//", wd7001[3]);
-        Assert.Contains("and { } x", wd7001[3]);
-        Assert.EndsWith("write what it stands for: ExtDog", wd7001[4]);
-        Assert.EndsWith("write what it stands for: SecondItems", wd7001[5]);
-        Assert.EndsWith("write what it stands for: Dog", wd7001[6]);
+        Assert.HasCount(8, wd7001, string.Join('\n', wd7001));
+        Assert.Contains("to 'Pet'", wd7001[0]);
+        Assert.Contains("what the other arms leave of Order", wd7001[1]);
+        Assert.Contains("write what it stands for: int or null", wd7001[2]);
+        Assert.DoesNotContain("int?", wd7001[2]);
+        Assert.Contains("write what it stands for: ValueTuple<int, string> or null", wd7001[3]);
+        Assert.DoesNotContain("Code", wd7001[3]);
+        Assert.DoesNotContain("//", wd7001[4]);
+        Assert.Contains("and { } x", wd7001[4]);
+        Assert.EndsWith("write what it stands for: ExtDog", wd7001[5]);
+        Assert.EndsWith("write what it stands for: SecondItems", wd7001[6]);
+        Assert.EndsWith("write what it stands for: Dog", wd7001[7]);
 
         var wd7002 = findings.Only("WD7002").Select(static f => f.GetMessage(CultureInfo.InvariantCulture)).ToArray();
         Assert.HasCount(3, wd7002, string.Join('\n', wd7002));

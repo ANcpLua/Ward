@@ -12,13 +12,20 @@ internal enum Takes { Never, Sometimes, Always }
 internal sealed class UnionCases {
     private readonly Compilation _compilation;
     private readonly INamedTypeSymbol _type;
+    private readonly ITypeParameterSymbol? _typeParameter;
+    private readonly bool _bySubtypes;
+    private readonly bool _isUpcastWrapper;
     private readonly ImmutableArray<ITypeSymbol> _named;
     private readonly bool _canBeEmpty;
 
-    private UnionCases(Compilation compilation, INamedTypeSymbol type, ImmutableArray<ITypeSymbol> leaves,
-        ImmutableArray<ITypeSymbol> named, bool canBeEmpty, bool isReadFromValue) {
+    private UnionCases(Compilation compilation, INamedTypeSymbol type, ITypeParameterSymbol? typeParameter,
+        bool bySubtypes, ImmutableArray<ITypeSymbol> leaves, ImmutableArray<ITypeSymbol> named, bool canBeEmpty,
+        bool isReadFromValue, bool isUpcastWrapper) {
         _compilation = compilation;
         _type = type;
+        _typeParameter = typeParameter;
+        _bySubtypes = bySubtypes;
+        _isUpcastWrapper = isUpcastWrapper;
         _named = named;
         _canBeEmpty = canBeEmpty;
         Leaves = leaves;
@@ -76,13 +83,15 @@ internal sealed class UnionCases {
 
         var (leaves, all) = CollectCases(direct, cancellationToken);
         var canBeEmpty = ComputeCanBeEmpty(named, cancellationToken);
-        return new UnionCases(compilation, named, leaves, all, canBeEmpty, holder is not null);
+        return new UnionCases(compilation, named, null, !named.IsUnion, leaves, all, canBeEmpty, holder is not null, isUpcastWrapper: false);
     }
 
     /// <summary>The same for a union <see cref="UnionModel"/> found, which also looks behind an upcast, `?.` and a type parameter.</summary>
-    public static UnionCases Of(UnionModel.Union union, UnionModel.CaseSet cases, bool isReadFromValue, Compilation compilation, CancellationToken cancellationToken) =>
-        new(compilation, union.Type, cases.Leaves, [.. CollectCases(cases.Direct, cancellationToken).All, .. cases.Leaves],
-            !union.BySubtypes && ComputeCanBeEmpty(union.Type, cancellationToken), isReadFromValue);
+    public static UnionCases Of(UnionModel.Union union, UnionModel.CaseSet cases, bool isReadFromValue,
+        Compilation compilation, CancellationToken cancellationToken, bool isUpcastWrapper = false) =>
+        new(compilation, union.Type, union.TypeParameter, union.BySubtypes, cases.Leaves,
+            [.. CollectCases(cases.Direct, cancellationToken).All, .. cases.Leaves],
+            !union.BySubtypes && ComputeCanBeEmpty(union.Type, cancellationToken), isReadFromValue, isUpcastWrapper);
 
     private static bool IsInside(IOperation operation, INamedTypeSymbol type, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
@@ -189,6 +198,22 @@ internal sealed class UnionCases {
 
     public Takes TakesNull(IPatternOperation pattern) => Ask(pattern, null, Subject.Null, IsReadFromValue);
 
+    /// <summary>
+    ///     True when the pattern itself names the case, a base of it or a value of it. Behind an upcast that was meant for
+    ///     the case and asks the union; what a property such as `{ Value: Cat }` asks for is no such test.
+    /// </summary>
+    public bool AsksFor(IPatternOperation pattern, ITypeSymbol @case) => pattern switch {
+        INegatedPatternOperation negated => AsksFor(negated.Pattern, @case),
+        IBinaryPatternOperation both => AsksFor(both.LeftPattern, @case) || AsksFor(both.RightPattern, @case),
+        ITypePatternOperation test => Converts(@case, test.MatchedType),
+        IDeclarationPatternOperation { MatchedType: { } tested } => Converts(@case, tested),
+        IRecursivePatternOperation { Syntax: RecursivePatternSyntax { Type: not null } } recursive
+            => Converts(@case, recursive.MatchedType) && !recursive.PropertySubpatterns.Any(IsOwnValue),
+        IConstantPatternOperation { Value.Type: { } constant } => Converts(constant, @case),
+        IRelationalPatternOperation { Value.Type: { } constant } => Converts(constant, @case),
+        _ => false
+    };
+
     /// <summary>True for `default` and for a label without a guard whose pattern takes a case added later.</summary>
     public bool IsCatchAll(ICaseClauseOperation clause) =>
         clause is IDefaultCaseClauseOperation ||
@@ -238,10 +263,11 @@ internal sealed class UnionCases {
         IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } or
             => Max(Ask(or.LeftPattern, type, subject, readingValue), Ask(or.RightPattern, type, subject, readingValue)),
         IBinaryPatternOperation and => Min(Ask(and.LeftPattern, type, subject, readingValue), Ask(and.RightPattern, type, subject, readingValue)),
-        // Without a type it asks the union, a struct that is there also when it holds nothing (unless reading .Value).
-        IRecursivePatternOperation { Syntax: RecursivePatternSyntax { Type: null } } recursive when subject is Subject.Null && CanBeEmpty && !readingValue
+        // Without an explicit type (`{ }`, `var (a, b)`, or an extended property pattern `{ Pet.Value: ... }`) it asks
+        // the union, a struct that is there also when it holds nothing (unless reading .Value).
+        IRecursivePatternOperation { Syntax: not RecursivePatternSyntax { Type: not null } } recursive when subject is Subject.Null && CanBeEmpty && !readingValue
             => Members(recursive, type, subject, readingValue),
-        IRecursivePatternOperation { Syntax: RecursivePatternSyntax { Type: null } } recursive
+        IRecursivePatternOperation { Syntax: not RecursivePatternSyntax { Type: not null } } recursive
             => Min(Test(recursive.MatchedType, type, subject, readingValue, untypedRecursive: true), Members(recursive, type, subject, readingValue)),
         IRecursivePatternOperation recursive
             => Min(Test(recursive.MatchedType, type, subject, readingValue, untypedRecursive: false), Members(recursive, type, subject, readingValue)),
@@ -270,17 +296,20 @@ internal sealed class UnionCases {
             takes = Min(takes, Ask(position, position.InputType, Subject.Member, readingValue: false));
         }
         foreach (var property in pattern.PropertySubpatterns) {
-            // Only a union's own direct `Value` property (not a closed class's `Value` property, nor a nested
-            // `Order { Pet.Value: ... }`) examines the switched case itself.
-            var isOwnUnionValue = _type.IsUnion && !readingValue &&
-                                  property.Member is IPropertyReferenceOperation { Property: { Name: "Value", ContainingType: var owner }, Instance: IInstanceReferenceOperation } &&
-                                  SymbolEqualityComparer.Default.Equals(owner, _type);
-            takes = Min(takes, isOwnUnionValue
+            takes = Min(takes, !readingValue && IsOwnValue(property)
                 ? Ask(property.Pattern, type, subject, readingValue: true)
                 : Ask(property.Pattern, property.Pattern.InputType, Subject.Member, readingValue: false));
         }
         return takes;
     }
+
+    // Only a union's own direct `Value` property (behind an upcast also `IUnion.Value`, which without one is the `Value`
+    // of a union held as a case) examines the switched case itself; a closed class's `Value` property and a nested
+    // `Order { Pet.Value: ... }` do not.
+    private bool IsOwnValue(IPropertySubpatternOperation property) =>
+        !_bySubtypes && _type.IsUnion &&
+        property.Member is IPropertyReferenceOperation { Property: { Name: "Value", ContainingType: var owner }, Instance: IInstanceReferenceOperation } &&
+        (SymbolEqualityComparer.Default.Equals(owner, _type) || _isUpcastWrapper && IsIUnionInterface(owner));
 
     private Takes Test(ITypeSymbol tested, ITypeSymbol? type, Subject subject, bool readingValue, bool untypedRecursive) {
         switch (subject) {
@@ -291,25 +320,51 @@ internal sealed class UnionCases {
                     ? Takes.Always
                     : Takes.Sometimes;
             case Subject.Case when type is not null:
-                // `{ }` tests no type, and the union itself holds each of its cases; past that, a conversion that can fail is a maybe.
-                if (untypedRecursive || IsUnionItself(tested, readingValue, untypedRecursive: false) || Converts(type, tested)) {
+                if (untypedRecursive) {
+                    return Takes.Always;
+                }
+                if (_isUpcastWrapper && !readingValue) {
+                    return Converts(_type, tested) ? Takes.Always : Takes.Never;
+                }
+                // The union itself holds each of its cases; past that, a conversion that can fail is a maybe.
+                if (IsUnionItself(tested, readingValue) || Converts(type, tested)) {
                     return Takes.Always;
                 }
                 return _compilation.ClassifyConversion(type, tested) is { IsExplicit: true, IsReference: true } or { IsUnboxing: true }
                     ? Takes.Sometimes
                     : Takes.Never;
             default:
+                // `{ }` tests no type, only non-null; its property/positional subpatterns decide the rest.
+                if (untypedRecursive) {
+                    return Takes.Always;
+                }
+                // Behind an upcast, patterns test the union wrapper itself (e.g. `IUnion`, `ValueType`, `Pet`), never its unwrapped case.
+                if (_isUpcastWrapper && !readingValue) {
+                    return Converts(_type, tested) ? Takes.Always : Takes.Never;
+                }
                 // Naming a case is no catch-all, even when each other case derives from it.
-                if (!untypedRecursive && ContainsNamed(tested)) {
+                if (ContainsNamed(tested)) {
                     return Takes.Never;
                 }
                 return tested.SpecialType is SpecialType.System_Object
-                       || IsUnionItself(tested, readingValue, untypedRecursive)
+                       || IsUnionItself(tested, readingValue)
                        || (Leaves.Length > 0 && AllLeavesConvertTo(tested))
                     ? Takes.Always
                     : Takes.Never;
         }
     }
+
+    private static bool IsIUnionInterface(INamedTypeSymbol type) =>
+        type is {
+            Name: "IUnion",
+            ContainingNamespace: {
+                Name: "CompilerServices",
+                ContainingNamespace: {
+                    Name: "Runtime",
+                    ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true },
+                },
+            },
+        };
 
     private bool ContainsNamed(ITypeSymbol tested) {
         foreach (var candidate in _named) {
@@ -331,12 +386,19 @@ internal sealed class UnionCases {
         return true;
     }
 
-    // `pet` is a Pet whatever it holds (unless reading `.Value`, or recursive `union Pet(Cat, Dog, Pet)` where
-    // an explicit `Pet` type pattern matches only the nested `Pet` case).
-    private bool IsUnionItself(ITypeSymbol tested, bool readingValue, bool untypedRecursive) =>
-        !readingValue &&
-        SymbolEqualityComparer.Default.Equals(tested, _type) &&
-        (untypedRecursive || !_type.IsUnion || !ContainsNamed(_type));
+    // A closed class (and any type parameter constrained to it) always converts to itself and its base types/interfaces,
+    // even when it has zero subtypes. A direct union struct/class matches itself unless reading `.Value` or recursive.
+    private bool IsUnionItself(ITypeSymbol tested, bool readingValue) {
+        if (readingValue) {
+            return false;
+        }
+
+        if (_bySubtypes) {
+            return Converts(_type, tested) || (_typeParameter is not null && Converts(_typeParameter, tested));
+        }
+
+        return SymbolEqualityComparer.Default.Equals(tested, _type) && !ContainsNamed(_type);
+    }
 
     private Takes Constant(ITypeSymbol? constant, ITypeSymbol? type, Subject subject) => subject switch {
         Subject.Member => Takes.Sometimes,
@@ -348,7 +410,7 @@ internal sealed class UnionCases {
         _compilation.ClassifyConversion(ImmutableCollections.UnwrapNullable(source)!, ImmutableCollections.UnwrapNullable(target)!) is
             { IsIdentity: true } or { IsImplicit: true, IsReference: true } or { IsImplicit: true, IsBoxing: true };
 
-    private static Takes Min(Takes left, Takes right) => left < right ? left : right;
+    public static Takes Min(Takes left, Takes right) => left < right ? left : right;
 
-    private static Takes Max(Takes left, Takes right) => left > right ? left : right;
+    public static Takes Max(Takes left, Takes right) => left > right ? left : right;
 }

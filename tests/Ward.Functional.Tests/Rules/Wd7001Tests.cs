@@ -1954,6 +1954,312 @@ public sealed class Wd7001Tests(TestContext testContext)
                            """);
     }
 
+    // Issue 51: `not { ... }` takes only a part of a new case, so it is no catch-all under a property either.
+    [TestMethod]
+    public Task WD7001_NegatedPartialPropertyPatternUnderProperty_NoReport()
+    {
+        return VerifyAsync("""
+                           public closed record Customer(bool IsVip);
+                           public sealed record Person(bool IsVip) : Customer(IsVip);
+                           public sealed record Company(bool IsVip) : Customer(IsVip);
+                           public sealed record Order(Customer Customer);
+
+                           public static class Pricing
+                           {
+                               public static decimal OnTheProperty(Order order) => order switch
+                               {
+                                   { Customer: { IsVip: true } } => 0.1m,
+                                   { Customer: not { IsVip: true } } => 0m,
+                               };
+
+                               public static decimal OnTheUnion(Customer customer) => customer switch
+                               {
+                                   { IsVip: true } => 0.1m,
+                                   not { IsVip: true } => 0m,
+                               };
+
+                               public static decimal InStatement(Order order)
+                               {
+                                   switch (order)
+                                   {
+                                       case { Customer: { IsVip: true } }: return 0.1m;
+                                       case { Customer: not { IsVip: true } }: return 0m;
+                                   }
+
+                                   return 0m;
+                               }
+                           }
+                           """);
+    }
+
+    [TestMethod]
+    public Task WD7001_NegatedPartialPropertyPatternInTupleElement_NoReport()
+    {
+        return VerifyAsync("""
+                           public closed record Customer(bool IsVip);
+                           public sealed record Person(bool IsVip) : Customer(IsVip);
+                           public sealed record Company(bool IsVip) : Customer(IsVip);
+
+                           public static class Pricing
+                           {
+                               public static decimal Discount(Customer customer, bool seasonal) => (customer, seasonal) switch
+                               {
+                                   ({ IsVip: true }, true) => 0.2m,
+                                   ({ IsVip: true }, false) => 0.1m,
+                                   (not { IsVip: true }, _) => 0m,
+                               };
+                           }
+                           """);
+    }
+
+    [TestMethod]
+    public Task WD7001_UnconditionalPropertyPatternOverUnionUnderProperty_Reports()
+    {
+        return VerifyAsync("""
+                           public closed record Customer(string Name);
+                           public sealed record Person(string Name) : Customer(Name);
+                           public sealed record Company(string Name) : Customer(Name);
+                           public sealed record Order(Customer Customer);
+
+                           public static class Naming
+                           {
+                               public static int Label(Order order) => order switch
+                               {
+                                   { Customer: {|WD7001:{ Name: var name }|} } => name.Length,
+                               };
+
+                               public static int Extended(Order order) => order switch
+                               {
+                                   { {|WD7001:Customer|}.Name: var name } => name.Length,
+                               };
+
+                               public static int InTuple(Customer customer, int count) => (customer, count) switch
+                               {
+                                   ({|WD7001:{ Name: var name }|}, _) => name.Length,
+                               };
+
+                               public static int Specific(Order order) => order switch
+                               {
+                                   { Customer: { Name: "Ada" } } => 1,
+                                   { Customer: not { Name: "Ada" } } => 0,
+                               };
+                           }
+                           """);
+    }
+
+    [TestMethod]
+    [DataRow("Pet value", "((IUnion)value)", "IUnion")]
+    [DataRow("Pet value", "((IUnion)value)", "{ }")]
+    [DataRow("Pet value", "((IUnion)value)", "{ Value: not null }")]
+    [DataRow("Pet value", "((object)value)", "IUnion")]
+    [DataRow("Pet value", "((object)value)", "System.ValueType")]
+    [DataRow("Pet value", "((System.ValueType)value)", "{ }")]
+    [DataRow("Text value", "((IUnion)value)", "IUnion")]
+    [DataRow("Text value", "((IUnion)value)", "{ }")]
+    [DataRow("CustomUnion value", "((Base)value)", "Base")]
+    [DataRow("CustomUnion value", "((object)value)", "Base")]
+    [DataRow("Two value", "((IUnion)value)", "IUnion")]
+    [DataRow("Two value", "((object)value)", "IUnion")]
+    [DataRow("EmptyShape value", "value", "IShape")]
+    [DataRow("EmptyShape value", "((IShape)value)", "IShape")]
+    [DataRow("EmptyShape value", "((IShape)value)", "{ }")]
+    [DataRow("EmptyShape value", "((object)value)", "IShape")]
+    public Task WD7001_UpcastUnionWrapperAndEmptyClosedClassCatchAlls_Reports(string parameter, string input, string pattern)
+    {
+        return VerifyAsync($$"""
+                             #nullable enable
+                             using System.Runtime.CompilerServices;
+
+                             public sealed record Cat;
+                             public sealed record Dog;
+                             public union Pet(Cat, Dog);
+                             public union Two(IUnion, string);
+
+                             public class Base;
+                             public sealed class Derived : Base;
+
+                             [Union]
+                             public sealed class CustomUnion : Base, IUnion
+                             {
+                                 public CustomUnion(Derived d) => Value = d;
+                                 public CustomUnion(string s) => Value = s;
+                                 public object? Value { get; }
+                             }
+
+                             [Union]
+                             public sealed class Text : IUnion
+                             {
+                                 public Text(string s) => Value = s;
+                                 public Text(int i) => Value = i;
+                                 public object? Value { get; }
+                             }
+
+                             public interface IShape;
+                             public closed class EmptyShape : IShape;
+
+                             public static class Wrapper
+                             {
+                                 public static int Tag({{parameter}}) => {{input}} switch
+                                 {
+                                     {|WD7001:{{pattern}}|} => 1,
+                                 };
+                             }
+                             """);
+    }
+
+    [TestMethod]
+    [DataRow("Pet value", "((IUnion)value)", "not IUnion")]
+    [DataRow("Pet value", "((IUnion)value)", "not { }")]
+    [DataRow("Pet value", "((IUnion)value)", "{ Value: Cat }")]
+    [DataRow("Pet value", "((object)value)", "not IUnion")]
+    [DataRow("Pet value", "((object)value)", "not System.ValueType")]
+    [DataRow("Text value", "((IUnion)value)", "not IUnion")]
+    [DataRow("Text value", "((IUnion)value)", "not { }")]
+    [DataRow("CustomUnion value", "value", "Base")]
+    [DataRow("CustomUnion value", "((Base)value)", "not Base")]
+    [DataRow("Two value", "value", "IUnion")]
+    [DataRow("Two value", "((IUnion)value).Value", "IUnion")]
+    [DataRow("Two value", "((IUnion)value)", "not IUnion")]
+    [DataRow("EmptyShape value", "((IShape)value)", "not IShape")]
+    [DataRow("EmptyShape value", "((IShape)value)", "not { }")]
+    [DataRow("EmptyShape value", "((object)value)", "not IShape")]
+    public Task WD7001_ImpossibleNegationOnUpcastUnionWrapperOrEmptyClosedClass_NoReport(string parameter, string input, string pattern)
+    {
+        return VerifyAsync($$"""
+                             #nullable enable
+                             using System.Runtime.CompilerServices;
+
+                             public sealed record Cat;
+                             public sealed record Dog;
+                             public union Pet(Cat, Dog);
+                             public union Two(IUnion, string);
+
+                             public class Base;
+                             public sealed class Derived : Base;
+
+                             [Union]
+                             public sealed class CustomUnion : Base, IUnion
+                             {
+                                 public CustomUnion(Derived d) => Value = d;
+                                 public CustomUnion(string s) => Value = s;
+                                 public object? Value { get; }
+                             }
+
+                             [Union]
+                             public sealed class Text : IUnion
+                             {
+                                 public Text(string s) => Value = s;
+                                 public Text(int i) => Value = i;
+                                 public object? Value { get; }
+                             }
+
+                             public interface IShape;
+                             public closed class EmptyShape : IShape;
+
+                             public static class Wrapper
+                             {
+                                 public static int Tag({{parameter}}) => {{input}} switch
+                                 {
+                                     {{pattern}} => 1,
+                                     {|WD7001:_|} => 0,
+                                 };
+                             }
+                             """);
+    }
+
+    /// <summary>What stands beside the `not` leaves only values that hold no union there, or one of its known cases.</summary>
+    [TestMethod]
+    [DataRow("Owner value", "not Person { Pet: Cat } and Shelter")]
+    [DataRow("Pet[] value", "not [Cat] and [Dog]")]
+    [DataRow("Pet[] value", "not [.., Cat] and []")]
+    [DataRow("(int, Pet) value", "not (_, Cat) and { Item2: Dog }")]
+    [DataRow("object value", "not Person { Pet: Cat } and string")]
+    [DataRow("Person? value", "not { Pet: Cat } and null")]
+    [DataRow("Person value", "not { Pet: _ }")]
+    public Task WD7001_NegationThatNoNewCaseReaches_NoReport(string parameter, string pattern)
+    {
+        return VerifyAsync($$"""
+                             #nullable enable
+                             public sealed record Cat;
+                             public sealed record Dog;
+                             public union Pet(Cat, Dog);
+                             public sealed record Person(Pet Pet);
+                             public sealed record Shelter;
+                             public union Owner(Person, Shelter);
+
+                             public static class Owners
+                             {
+                                 public static int Count({{parameter}})
+                                 {
+                                     switch (value)
+                                     {
+                                         case {{pattern}}: return 1;
+                                     }
+
+                                     return 0;
+                                 }
+                             }
+                             """);
+    }
+
+    /// <summary>A third box may hold nothing, so the first arm does not take every new case.</summary>
+    [TestMethod]
+    public Task WD7001_ValueOfAUnionHeldAsACase_IsNoCatchAll_NoReport()
+    {
+        return VerifyAsync("""
+                           #nullable enable
+                           using System.Runtime.CompilerServices;
+
+                           [Union]
+                           public sealed class BoxA : IUnion
+                           {
+                               public BoxA(string s) => Value = s;
+                               public object? Value { get; }
+                           }
+
+                           [Union]
+                           public sealed class BoxB : IUnion
+                           {
+                               public BoxB(int i) => Value = i;
+                               public object? Value { get; }
+                           }
+
+                           public union Boxes(BoxA, BoxB);
+
+                           public static class Holder
+                           {
+                               public static int Tag(Boxes value) => value switch
+                               {
+                                   IUnion { Value: not null } => 1,
+                                   {|WD7001:_|} => 2,
+                               };
+                           }
+                           """);
+    }
+
+    [TestMethod]
+    public Task WD7001_UpcastUnionWrapperInsideTuple_ReportsOnlyWrapperCatchAll()
+    {
+        return VerifyAsync("""
+                           #nullable enable
+                           using System.Runtime.CompilerServices;
+
+                           public sealed record Cat;
+                           public sealed record Dog;
+                           public union Pet(Cat, Dog);
+
+                           public static class Wrapper
+                           {
+                               public static int Tag(Pet value, int count) => (((IUnion)value), count) switch
+                               {
+                                   (not IUnion, 0) => 0,
+                                   (not { }, 1) => 1,
+                                   ({|WD7001:IUnion|}, _) => 2,
+                               };
+                           }
+                           """);
+    }
+
     private Task VerifyAsync(string source)
     {
         return WardFunctionalTestHost.VerifyRuleAsync("WD7001", source, testContext.CancellationToken);

@@ -34,12 +34,12 @@ public sealed class WD7002ForgottenUnionCaseAnalyzer : WardAnalyzer {
         }
 
         var switched = unions.GetUnionType(statement.Value.Type, cancellationToken);
-        if ((switched ?? unions.GetUnionOfExpression(statement.Value, cancellationToken)) is not { } union) {
+        var isReadFromValue = false;
+        var isUpcastWrapper = false;
+        if ((switched ?? unions.GetUnionOfExpression(statement.Value, cancellationToken, out isReadFromValue, out isUpcastWrapper)) is not { } union) {
             return;
         }
 
-        var behindCast = switched is null && !union.BySubtypes
-                                          && unions.GetUnionOfUpcast(statement.Value, cancellationToken) is not null;
         foreach (var section in statement.Cases) {
             foreach (var clause in section.Clauses) {
                 if (clause is IDefaultCaseClauseOperation ||
@@ -50,11 +50,14 @@ public sealed class WD7002ForgottenUnionCaseAnalyzer : WardAnalyzer {
             }
         }
 
-        var cases = UnionCases.Of(union, unions.GetCases(union, cancellationToken), switched is null, context.Compilation, cancellationToken);
+        var cases = UnionCases.Of(union, unions.GetCases(union, cancellationToken), isReadFromValue,
+            context.Compilation, cancellationToken, isUpcastWrapper);
         List<string>? missing = null;
+        var explainBehindCast = false;
         foreach (var @case in cases.Leaves) {
-            if (behindCast || !AnyUnguardedCovers(statement, cases, @case)) {
+            if (!AnyUnguardedCovers(statement, cases, @case)) {
                 (missing ??= []).Add(UnionCases.Spell(@case, statement));
+                explainBehindCast = explainBehindCast || isUpcastWrapper && AnyAsksFor(statement, cases, @case);
             }
         }
 
@@ -64,7 +67,7 @@ public sealed class WD7002ForgottenUnionCaseAnalyzer : WardAnalyzer {
                 syntax.SwitchKeyword.GetLocation(),
                 union.Type.Name,
                 string.Join(", ", missing),
-                behindCast ? BehindCast : ""));
+                explainBehindCast ? BehindCast : ""));
         }
     }
 
@@ -100,6 +103,18 @@ public sealed class WD7002ForgottenUnionCaseAnalyzer : WardAnalyzer {
             foreach (var clause in section.Clauses) {
                 if (clause is IPatternCaseClauseOperation { Guard: null } label &&
                     union.TakesCase(label.Pattern, @case) is Takes.Always) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool AnyAsksFor(ISwitchOperation statement, UnionCases union, ITypeSymbol @case) {
+        foreach (var section in statement.Cases) {
+            foreach (var clause in section.Clauses) {
+                if (clause is IPatternCaseClauseOperation label && union.AsksFor(label.Pattern, @case)) {
                     return true;
                 }
             }

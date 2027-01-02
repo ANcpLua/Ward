@@ -59,23 +59,16 @@ public sealed class WD7001CatchAllOverUnionAnalyzer : WardAnalyzer {
                     continue;
                 }
 
-                ReportNestedSubpatterns(context, unions, arm.Pattern, cancellationToken);
+                ReportBelow(context, unions, expression.Value, arm.Pattern);
             }
 
             return;
         }
 
         // Tuples with union elements, upcast unions (`(object)pet`), and constrained generic union type parameters.
-        string? fallbackName = null;
         foreach (var arm in expression.Arms) {
-            if (arm.Guard is not null) {
-                continue;
-            }
-
-            foreach (var catchAll in unions.GetCatchAlls(expression.Value, arm.Pattern, cancellationToken)) {
-                fallbackName ??= FallbackUnionName(expression.Value, unions, cancellationToken);
-                context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7001, catchAll.GetLocation(),
-                    fallbackName, NestedAdvice));
+            if (arm.Guard is null) {
+                ReportArm(context, unions, expression.Value, arm.Pattern);
             }
         }
     }
@@ -136,7 +129,7 @@ public sealed class WD7001CatchAllOverUnionAnalyzer : WardAnalyzer {
                         continue;
                     }
 
-                    ReportNestedSubpatterns(context, unions, label.Pattern, cancellationToken);
+                    ReportBelow(context, unions, statement.Value, label.Pattern);
                 }
             }
 
@@ -144,73 +137,36 @@ public sealed class WD7001CatchAllOverUnionAnalyzer : WardAnalyzer {
         }
 
         // Tuples with union elements, upcast unions, and constrained generic type parameters in switch statements.
-        string? fallbackName = null;
         foreach (var section in statement.Cases) {
             foreach (var clause in section.Clauses) {
                 switch (clause) {
                     case IDefaultCaseClauseOperation { Syntax: DefaultSwitchLabelSyntax label }
                         when unions.GetUnionOfExpression(statement.Value, cancellationToken) is not null
                              || unions.GetTupleWithUnionElement(statement.Value, cancellationToken) is not null:
-                        fallbackName ??= FallbackUnionName(statement.Value, unions, cancellationToken);
                         context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7001, label.Keyword.GetLocation(),
-                            fallbackName, NestedAdvice));
+                            FallbackUnionName(statement.Value, unions, cancellationToken), NestedAdvice));
                         break;
                     case IPatternCaseClauseOperation { Guard: null } pattern:
-                        foreach (var catchAll in unions.GetCatchAlls(statement.Value, pattern.Pattern, cancellationToken)) {
-                            fallbackName ??= FallbackUnionName(statement.Value, unions, cancellationToken);
-                            context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7001, catchAll.GetLocation(),
-                                fallbackName, NestedAdvice));
-                        }
-
+                        ReportArm(context, unions, statement.Value, pattern.Pattern);
                         break;
                 }
             }
         }
     }
 
-    private static void ReportNestedSubpatterns(
-        OperationAnalysisContext context, UnionModel unions, IPatternOperation pattern, CancellationToken cancellationToken) {
-        switch (pattern) {
-            case IBinaryPatternOperation binary:
-                ReportNestedSubpatterns(context, unions, binary.LeftPattern, cancellationToken);
-                ReportNestedSubpatterns(context, unions, binary.RightPattern, cancellationToken);
-                break;
-            case INegatedPatternOperation negated:
-                ReportNestedSubpatterns(context, unions, negated.Pattern, cancellationToken);
-                break;
-            case IRecursivePatternOperation recursive:
-                foreach (var sub in recursive.DeconstructionSubpatterns) {
-                    ReportSubpatternCatchAlls(context, unions, sub, cancellationToken);
-                }
-
-                foreach (var prop in recursive.PropertySubpatterns) {
-                    // Skip the union's own `.Value` property, which is already judged at the top level by UnionCases.
-                    if (prop.Member is IPropertyReferenceOperation { Property: { Name: "Value", ContainingType.IsUnion: true }, Instance: IInstanceReferenceOperation }) {
-                        continue;
-                    }
-
-                    ReportSubpatternCatchAlls(context, unions, prop.Pattern, cancellationToken);
-                }
-
-                break;
-            case IListPatternOperation list:
-                foreach (var element in list.Patterns) {
-                    ReportSubpatternCatchAlls(context, unions, element, cancellationToken);
-                }
-
-                break;
+    private static void ReportArm(OperationAnalysisContext context, UnionModel unions, IOperation value, IPatternOperation arm) {
+        if (unions.CatchesSwitchedValue(value, arm, context.CancellationToken)) {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7001, UnionModel.GetPatternSyntax(arm).GetLocation(),
+                FallbackUnionName(value, unions, context.CancellationToken), NestedAdvice));
+        } else {
+            ReportBelow(context, unions, value, arm);
         }
     }
 
-    private static void ReportSubpatternCatchAlls(
-        OperationAnalysisContext context, UnionModel unions, IPatternOperation subpattern, CancellationToken cancellationToken) {
-        if (unions.GetUnionType(subpattern.InputType, cancellationToken) is { } nestedUnion) {
-            foreach (var catchAll in unions.GetSubpatternCatchAlls(subpattern, cancellationToken)) {
-                context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7001, catchAll.GetLocation(),
-                    nestedUnion.Type.Name, NestedAdvice));
-            }
-        } else {
-            ReportNestedSubpatterns(context, unions, subpattern, cancellationToken);
+    // A union that is a member of what is switched on, such as `Order { Pet: _ }`.
+    private static void ReportBelow(OperationAnalysisContext context, UnionModel unions, IOperation value, IPatternOperation arm) {
+        foreach (var (pattern, union) in unions.GetCatchAllsBelow(value, arm, context.CancellationToken)) {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.WD7001, pattern.GetLocation(), union, NestedAdvice));
         }
     }
 
