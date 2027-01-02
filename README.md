@@ -22,7 +22,7 @@ Both packages are on nuget.org. In a repository, the analyzers go in as a packag
 command as a local tool, so every agent there runs the same version as `dotnet ward`:
 
 ```xml
-<PackageReference Include="ANcpLua.Ward" Version="1.1.0" PrivateAssets="all" />
+<PackageReference Include="ANcpLua.Ward" Version="1.2.0" PrivateAssets="all" />
 ```
 
 ```sh
