@@ -158,10 +158,18 @@ internal static class AsyncVoid {
 
         var returnValueUsed = argument.Parent?.Parent is not IExpressionStatementOperation;
         foreach (var member in lookupMethod.ContainingType.GetMembers(lookupMethod.Name)) {
-            if (member is IMethodSymbol overload &&
-                overload.IsStatic == lookupMethod.IsStatic &&
+            if (member is not IMethodSymbol declared ||
+                declared.TypeParameters.Length != lookupMethod.TypeParameters.Length ||
+                HasStricterConstraints(declared, lookupMethod)) {
+                continue;
+            }
+
+            // `Create<int>(this, Pick)`, as Blazor generates for an event: `Func<T, Task>` fits only with the call's type arguments.
+            var overload = declared.IsGenericMethod
+                ? declared.Construct(lookupMethod.TypeArguments, lookupMethod.TypeArgumentNullableAnnotations)
+                : declared;
+            if (overload.IsStatic == lookupMethod.IsStatic &&
                 overload.IsExtensionMethod == lookupMethod.IsExtensionMethod &&
-                overload.TypeParameters.Length == lookupMethod.TypeParameters.Length &&
                 (accessFrom is null || compilation.IsSymbolAccessibleWithin(overload, accessFrom)) &&
                 (!returnValueUsed || ReturnTypeCompatible(overload.ReturnType, lookupMethod.ReturnType, compilation)) &&
                 overload.Parameters.Length > paramOrdinal &&
@@ -170,6 +178,21 @@ internal static class AsyncVoid {
                 overloadInvoke.Parameters.Length == originalInvoke.Parameters.Length &&
                 ParametersCompatible(overloadInvoke, originalInvoke, compilation) &&
                 compilation.ClassifyCommonConversion(taskType, overloadInvoke.ReturnType) is { IsIdentity: true } or { IsImplicit: true, IsReference: true }) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // `Construct` checks no constraint, and all that is known of the type arguments is that the method called takes them.
+    private static bool HasStricterConstraints(IMethodSymbol overload, IMethodSymbol called) {
+        for (var i = 0; i < overload.TypeParameters.Length; i++) {
+            var (asked, met) = (overload.TypeParameters[i], called.TypeParameters[i]);
+            if ((asked.HasReferenceTypeConstraint && !met.HasReferenceTypeConstraint) ||
+                (asked.HasValueTypeConstraint && !met.HasValueTypeConstraint) ||
+                (asked.HasConstructorConstraint && !met.HasConstructorConstraint) ||
+                asked.ConstraintTypes.Length > met.ConstraintTypes.Length) {
                 return true;
             }
         }

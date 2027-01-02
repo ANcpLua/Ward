@@ -1,7 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 
 namespace Ward.Tests;
@@ -361,16 +360,62 @@ public sealed class AsyncVoidTests(TestContext testContext) {
             }
             """;
 
-        var compilation = Compiler.Compile("Poller", callbackFile)
-            .AddSyntaxTrees(CSharpSyntaxTree.ParseText(timerFile, new CSharpParseOptions(LanguageVersion.Default), path: "Poller.Timers.cs"));
-        Assert.IsEmpty(Compiler.Errors(compilation), string.Join('\n', Compiler.Errors(compilation)));
-
-        var diagnostics = await compilation.WithAnalyzers(Compiler.Analyzers)
-            .GetAnalyzerDiagnosticsAsync(testContext.CancellationToken);
-        var findings = diagnostics.Where(static d => d.Id != "WD0000").ToList();
+        var findings = await Compiler.FindingsAsync(InTwoFiles(callbackFile, timerFile), testContext.CancellationToken);
 
         Assert.IsEmpty(findings.Only("WD2001"), string.Join('\n', findings.Only("WD2001")));
         var finding = Assert.ContainsSingle(findings.Only("WD2005"));
         Assert.Contains("because the TimerCallback it is passed as requires void", finding.GetMessage(CultureInfo.InvariantCulture));
     }
+
+    // Blazor's code-behind: Razor writes the other part of the class, where `@onclick="Save"` is
+    // `EventCallback.Factory.Create<MouseEventArgs>(this, Save)`. That also takes a Func<Task> and a Func<T, Task>.
+    [TestMethod]
+    public async Task ReportsWD2001WhereAGenericOverloadInAnotherFileTakesATask() {
+        const string codeBehind = """
+            using System.Threading.Tasks;
+
+            public sealed partial class Counter {
+                private async void Save() => await Task.Delay(1);
+                private async void Pick(int count) => await Task.Delay(count);
+                private async void Show(int count) => await Task.Delay(count);
+                private async void Load(int count) => await Task.Delay(count);
+            }
+            """;
+
+        const string markup = """
+            using System;
+            using System.Threading.Tasks;
+
+            public sealed record Callback<T>(object Receiver, Delegate Handler);
+
+            public static class Callbacks {
+                public static Callback<T> Create<T>(object receiver, Action handler) => new(receiver, handler);
+                public static Callback<T> Create<T>(object receiver, Action<T> handler) => new(receiver, handler);
+                public static Callback<T> Create<T>(object receiver, Func<Task> handler) => new(receiver, handler);
+                public static Callback<T> Create<T>(object receiver, Func<T, Task> handler) => new(receiver, handler);
+                public static Callback<T> Validate<T>(object receiver, Action<T> handler) => new(receiver, handler);
+                public static Callback<T> Validate<T>(object receiver, Func<T, bool> handler) => new(receiver, handler);
+                public static Callback<T> Cache<T>(object receiver, Action<T> handler) => new(receiver, handler);
+                public static Callback<T> Cache<T>(object receiver, Func<T, Task> handler) where T : class => new(receiver, handler);
+            }
+
+            public sealed partial class Counter {
+                public object[] Render() => [
+                    Callbacks.Create<int>(this, Save), Callbacks.Create<int>(this, Pick),
+                    Callbacks.Validate<int>(this, Show), Callbacks.Cache<int>(this, Load)];
+            }
+            """;
+
+        var findings = await Compiler.FindingsAsync(InTwoFiles(codeBehind, markup), testContext.CancellationToken);
+
+        Assert.AreSequenceEqual(["WD2001 Save", "WD2001 Pick", "WD2005 Show", "WD2005 Load"],
+            findings.Select(static finding => $"{finding.Id} {finding.Location.SourceTree!.GetText().ToString(finding.Location.SourceSpan)}"));
+        var repaired = codeBehind.Replace("void Save", "Task Save").Replace("void Pick", "Task Pick");
+        Assert.IsEmpty(Compiler.Errors(InTwoFiles(repaired, markup)));
+        Assert.IsNotEmpty(Compiler.Errors(InTwoFiles(codeBehind.Replace("void Show", "Task Show"), markup)));
+        Assert.IsNotEmpty(Compiler.Errors(InTwoFiles(codeBehind.Replace("void Load", "Task Load"), markup)));
+    }
+
+    private static CSharpCompilation InTwoFiles(string source, string otherPart) =>
+        Compiler.Compile(source).AddSyntaxTrees(CSharpSyntaxTree.ParseText(otherPart, new CSharpParseOptions(LanguageVersion.Default), path: "OtherPart.cs"));
 }
