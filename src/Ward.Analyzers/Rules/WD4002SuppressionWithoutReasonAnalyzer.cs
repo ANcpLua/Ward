@@ -29,7 +29,7 @@ public sealed class WD4002SuppressionWithoutReasonAnalyzer : WardAnalyzer {
         for (var directive = root.GetFirstDirective(static d => d.IsKind(SyntaxKind.PragmaWarningDirectiveTrivia));
              directive is not null;
              directive = directive.GetNextDirective(static d => d.IsKind(SyntaxKind.PragmaWarningDirectiveTrivia))) {
-            if (directive is not PragmaWarningDirectiveTriviaSyntax pragma ||
+            if (directive is not PragmaWarningDirectiveTriviaSyntax { IsActive: true } pragma ||
                 !pragma.DisableOrRestoreKeyword.IsKind(SyntaxKind.DisableKeyword) ||
                 HasComment(pragma)) {
                 continue;

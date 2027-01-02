@@ -132,4 +132,20 @@ public sealed class SuppressionTests(TestContext testContext) {
         Assert.HasCount(1, findings);
         Assert.Contains("CA2000", findings[0].GetMessage(CultureInfo.InvariantCulture));
     }
+
+    [TestMethod]
+    public async Task ADisableThatIfLeavesOutIsNotReported() {
+        const string source = """
+            public static class C {
+            #if NET99_0_OR_GREATER
+            #pragma warning disable SYSLIB5001
+                public static int Rank() => new System.Numerics.Tensors.Tensor().Rank;
+            #pragma warning restore SYSLIB5001
+            #endif
+                public static int One() => 1;
+            }
+            """;
+
+        Assert.IsEmpty((await Compiler.FindingsAsync(source, testContext.CancellationToken, s_vendor)).Only("WD4002"));
+    }
 }
