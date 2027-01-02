@@ -118,24 +118,26 @@ public sealed class Wd7002Tests(TestContext testContext)
     }
 
     [TestMethod]
-    public Task WD7002_CompleteSwitchStatementOverClosedConstraint_NoReport()
+    [DataRow("Circle")]
+    [DataRow("{ } and Circle")]
+    public Task WD7002_CompleteSwitchStatementOverClosedConstraint_NoReport(string label)
     {
-        return VerifyAsync("""
-                           public static class Area
-                           {
-                               public static int Size<T>(T shape) where T : Shape
-                               {
-                                   switch (shape)
-                                   {
-                                       case Circle: return 1;
-                                       case Square: return 2;
-                                       case Triangle: return 3;
-                                   }
+        return VerifyAsync($$"""
+                             public static class Area
+                             {
+                                 public static int Size<T>(T shape) where T : Shape
+                                 {
+                                     switch (shape)
+                                     {
+                                         case {{label}}: return 1;
+                                         case Square: return 2;
+                                         case Triangle: return 3;
+                                     }
 
-                                   return 0;
-                               }
-                           }
-                           """ + Shapes);
+                                     return 0;
+                                 }
+                             }
+                             """ + Shapes);
     }
 
     [TestMethod]
@@ -257,6 +259,8 @@ public sealed class Wd7002Tests(TestContext testContext)
     [DataRow("Circle { Radius: > 0 }")]
     [DataRow("Circle(42)")]
     [DataRow("Circle when false")]
+    [DataRow("Circle and not { Radius: 0 }")]
+    [DataRow("Circle and not Circle(0)")]
     public Task WD7002_CaseOnlyCoveredByRestriction_Reports(string label)
     {
         return VerifyAsync($$"""
@@ -284,6 +288,9 @@ public sealed class Wd7002Tests(TestContext testContext)
     [DataRow("Circle { Radius: _ }")]
     [DataRow("Circle { Radius: var radius }")]
     [DataRow("Circle { }")]
+    [DataRow("Circle(int radius)")]
+    [DataRow("Circle { Radius: int radius }")]
+    [DataRow("(Circle or Square) and not Square { Side: 0 }")]
     public Task WD7002_UnconditionalPatternsHandleEntireCase_NoReport(string label)
     {
         return VerifyAsync($$"""
@@ -968,6 +975,110 @@ public sealed class Wd7002Tests(TestContext testContext)
                                  }
                              }
                              """ + Shapes);
+    }
+
+    [TestMethod]
+    public Task WD7002_LogicalPatternThatIsNoCatchAll_LeavesItsCasesToTheOtherLabels()
+    {
+        return VerifyAsync("""
+                           #nullable enable
+                           public sealed record Cat;
+                           public sealed record Dog;
+                           public union Pet(Cat, Dog);
+
+                           public static class Area
+                           {
+                               public static int Empty(Pet? pet)
+                               {
+                                   {|WD7002:switch|} (pet)
+                                   {
+                                       case Cat: return 1;
+                                       case not { }: return 0;
+                                   }
+
+                                   return -1;
+                               }
+
+                               public static int One(Pet pet)
+                               {
+                                   {|WD7002:switch|} (pet)
+                                   {
+                                       case not null and Cat: return 1;
+                                   }
+
+                                   return -1;
+                               }
+
+                               public static int Both(Pet pet)
+                               {
+                                   switch (pet)
+                                   {
+                                       case (Cat or Dog) and var known: return known.GetHashCode();
+                                   }
+
+                                   return -1;
+                               }
+
+                               public static int Each(Pet pet)
+                               {
+                                   switch (pet)
+                                   {
+                                       case { } and Cat: return 1;
+                                       case not null and not Cat and Dog: return 2;
+                                   }
+
+                                   return -1;
+                               }
+                           }
+                           """);
+    }
+
+    [TestMethod]
+    public Task WD7002_NotThatLeavesOutAPartOfTheCase_Reports()
+    {
+        return VerifyAsync("""
+                           public sealed record Cash(decimal Amount);
+                           public record Card(string Number);
+                           public sealed record GoldCard(string Number) : Card(Number);
+                           public union Payment(Cash, Card);
+                           public union Text(string, int);
+
+                           public static class Shop
+                           {
+                               public static int Value(Payment payment)
+                               {
+                                   {|WD7002:switch|} (payment)
+                                   {
+                                       case Cash and not { Amount: 0 }: return 1;
+                                       case Card: return 2;
+                                   }
+
+                                   return 0;
+                               }
+
+                               public static int Subtype(Payment payment)
+                               {
+                                   {|WD7002:switch|} (payment)
+                                   {
+                                       case Cash: return 1;
+                                       case Card and not GoldCard: return 2;
+                                   }
+
+                                   return 0;
+                               }
+
+                               public static int Constant(Text text)
+                               {
+                                   {|WD7002:switch|} (text)
+                                   {
+                                       case string and not "": return 1;
+                                       case int: return 2;
+                                   }
+
+                                   return 0;
+                               }
+                           }
+                           """);
     }
 
     private Task VerifyAsync(string source)

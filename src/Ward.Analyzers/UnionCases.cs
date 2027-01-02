@@ -1,3 +1,5 @@
+using Ward.Functional;
+
 namespace Ward;
 
 /// <summary>Whether a pattern takes the values of a subject: none of them, some, or each one.</summary>
@@ -76,6 +78,11 @@ internal sealed class UnionCases {
         var canBeEmpty = ComputeCanBeEmpty(named, cancellationToken);
         return new UnionCases(compilation, named, leaves, all, canBeEmpty, holder is not null);
     }
+
+    /// <summary>The same for a union <see cref="UnionModel"/> found, which also looks behind an upcast, `?.` and a type parameter.</summary>
+    public static UnionCases Of(UnionModel.Union union, UnionModel.CaseSet cases, bool isReadFromValue, Compilation compilation, CancellationToken cancellationToken) =>
+        new(compilation, union.Type, cases.Leaves, [.. CollectCases(cases.Direct, cancellationToken).All, .. cases.Leaves],
+            !union.BySubtypes && ComputeCanBeEmpty(union.Type, cancellationToken), isReadFromValue);
 
     private static bool IsInside(IOperation operation, INamedTypeSymbol type, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
@@ -284,8 +291,8 @@ internal sealed class UnionCases {
                     ? Takes.Always
                     : Takes.Sometimes;
             case Subject.Case when type is not null:
-                // The union itself holds each of its cases; past that, a conversion that can fail is a maybe.
-                if (IsUnionItself(tested, readingValue, untypedRecursive) || Converts(type, tested)) {
+                // `{ }` tests no type, and the union itself holds each of its cases; past that, a conversion that can fail is a maybe.
+                if (untypedRecursive || IsUnionItself(tested, readingValue, untypedRecursive: false) || Converts(type, tested)) {
                     return Takes.Always;
                 }
                 return _compilation.ClassifyConversion(type, tested) is { IsExplicit: true, IsReference: true } or { IsUnboxing: true }
